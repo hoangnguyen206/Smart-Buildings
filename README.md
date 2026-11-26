@@ -1,3 +1,5 @@
+> **Nhóm:** hướng dẫn cài đặt và quy trình làm việc của nhóm ở [SETUP_TEAM.md](SETUP_TEAM.md).
+
 # Smart Buildings Foundation Model Competition — Starter Kit
 
 Develop a single control policy that operates the HVAC systems of commercial

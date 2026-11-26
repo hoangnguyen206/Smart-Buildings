@@ -38,3 +38,9 @@ smart_buildings/test_buildings/
 smart_buildings/test_scenarios/
 **/holdout*/
 **/test_set*/
+
+# Team
+# File Word/Office de o may, khong dua len repo (vd: file ke hoach nhom)
+/*.docx
+~$*
+sbenv/
