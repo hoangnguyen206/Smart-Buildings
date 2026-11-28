@@ -60,6 +60,27 @@ Thời gian (đo trên máy ảo, 1 nhân CPU): khoảng 15–20 giây cho mỗi
 
 ## 4. Viết policy
 
+**Policy của nhóm là `team`**. Mỗi người chỉ sửa file module của mình trong `smart_buildings/baselines/`:
+
+| File | Ai | Phần action |
+| --- | --- | --- |
+| `team_supervisor.py` | Hưng | lịch vận hành: dải nhiệt độ mục tiêu, chế độ, ép bật/tắt máy |
+| `team_plant.py` | Duy | AHU (gió cấp, áp tĩnh, hồi lưu, bật/tắt) + nước nóng |
+| `team_zone.py` | Hoàng | damper + van reheat từng zone |
+| `team_policy.py`, `team_common.py` | Hoàng (khung) | ghép 3 module, cờ bật/tắt, chặn module ghi sai phần action. Không sửa |
+
+```bash
+python -m smart_buildings.evaluate --policies team --buildings building_train_1 --weathers atlanta_2 --steps 288   # chạy thử
+python -m smart_buildings.baselines.team_policy        # so action với pid_water: thấy module của mình bắt đầu khác từ bước nào
+TEAM_FLAGS="zone_pi=1" python -m smart_buildings.evaluate --policies team ...           # bật/tắt kỹ thuật (ablation)
+```
+
+Trên Command Prompt (Windows) đặt cờ bằng `set TEAM_FLAGS=zone_pi=1` rồi chạy lệnh như thường; bỏ cờ bằng `set TEAM_FLAGS=`.
+
+Mỗi kỹ thuật = một cờ trong `FLAGS` của module (mặc định `False` cho đến khi chứng minh có lợi). Đo điểm thật trên Kaggle bằng `notebooks/eval_harness.ipynb` (10 kịch bản dev trong `experiments/dev_scenarios.txt`).
+
+Ghi chú chung cho mọi policy:
+
 - Sửa `smart_buildings/baselines/transfer_policy.py` (docstring đầu file giải thích interface), hoặc tạo file mới trong `smart_buildings/baselines/` và đăng ký vào `POLICY_MAP` trong `smart_buildings/evaluate.py`.
 - Luôn đọc chỉ số action từ `building_meta_data` (`temp_indices`, `pressure_indices`, `recirculation_indices`, `water_indices`, `zone_action_indices`), không hard-code vị trí. Giá trị 0 là giữa dải, **không phải "tắt"**.
 - Baseline để đọc/tái sử dụng: `bang_bang.py`, `fixed_setpoint.py`, `pid.py`, `pid_plus.py` (= `pid_water`, baseline mạnh nhất).

@@ -1,0 +1,19 @@
+# 10 kịch bản dev cố định (building weather). Dùng cho mọi lần đo nhanh; KHÔNG đổi giữa chừng,
+# nếu không các điểm trong EXPERIMENTS.md sẽ không so sánh được với nhau.
+#
+# Cách chọn: mỗi khí hậu 2 kịch bản, đủ 6 toà nhà (mỗi toà tối đa 2), và chọn bộ có điểm trung bình
+# của các baseline sát nhất với điểm trên đủ 30 kịch bản (theo baseline_returns.json):
+#   pid_water       0.05408  (30 kịch bản: 0.05414)
+#   pid             0.06765  (0.06736)
+#   fixed_setpoint  0.06606  (0.06592)
+#   bang_bang       0.2274   (0.2252)
+building_train_2 atlanta_3
+building_train_4 atlanta_5
+building_train_1 denver_7
+building_train_5 denver_3
+building_train_5 fairbanks_5
+building_train_7 fairbanks_7
+building_train_1 phoenix_5
+building_train_8 phoenix_4
+building_train_2 singapore_1
+building_train_7 singapore_6

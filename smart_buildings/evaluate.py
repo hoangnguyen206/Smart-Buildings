@@ -44,6 +44,7 @@ from smart_buildings.baselines.pid import PIDPolicy
 # from. They are base classes, not runnable policies, so only the leaf is
 # imported here.
 from smart_buildings.baselines.pid_plus import PIDWaterResetPolicy
+from smart_buildings.baselines.team_policy import TeamPolicy
 from smart_buildings.baselines.transfer_policy import TransferPolicy
 
 # Gin registration imports. These are intentionally kept even if not directly
@@ -90,6 +91,8 @@ from smart_buildings.smart_control.utils.scenario_generator import (
 # There is no learned baseline, and no policy here requires torch.
 POLICY_MAP: dict[str, type[Any]] = {
     "transfer": TransferPolicy,
+    # Policy của nhóm (baselines/team_policy.py).
+    "team": TeamPolicy,
     # The baseline set.
     "bang_bang": BangBangPolicy,
     "fixed_setpoint": FixedSetpointPolicy,
