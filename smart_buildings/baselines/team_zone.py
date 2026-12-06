@@ -35,15 +35,21 @@ class ZoneController(TeamModule):
     FLAGS = {
         # v1 (ZT Best _ZonePIPolicy): PI riêng từng zone trong giờ PI (cần sup_pi_hours)
         "zone_pi": False,
+        # v2 (ZT Best _APResearchPolicy): dịch mục tiêu về mép rẻ theo EMA đầu ra PI
+        "zone_shift": False,
+        "zone_shift_k": 0.6,    # dịch tối đa (K); ZT Best: 0,6
     }
 
     KP = 0.1
     KI = 0.005
     MIN_DAMPER = 0.1
+    SHIFT_EMA_STEPS = 144   # EMA đầu ra PI của zone
+    SHIFT_FULL_U = 0.2      # |EMA u| để dịch hết zone_shift_k
 
     def __init__(self, policy):
         super().__init__(policy)
         self._integral: dict[str, float] = {}
+        self._u_ema: dict[str, float] = {}
 
     def command(self, obs, ctx: StepContext, continuous, discrete) -> None:
         p = self.policy
@@ -74,11 +80,23 @@ class ZoneController(TeamModule):
                 if (i := action_indices.get(REHEAT)) is not None:
                     continuous[i] = 2.0 * opening - 1.0
 
+        if pi_active and self.flag("zone_shift"):
+            for v, u in ctx.notes["zone.u"].items():
+                prev = self._u_ema.get(v, u)
+                self._u_ema[v] = prev + (u - prev) / self.SHIFT_EMA_STEPS
+
     # ------------------------------------------------------------------ PI từng zone
     def _target(self, obs, ctx: StepContext, vav_id: str, lo: float, hi: float) -> float:
         p = self.policy
-        # Tâm dải comfort.
-        return 0.5 * (lo + hi)
+        target = 0.5 * (lo + hi)
+        if not self.flag("zone_shift"):
+            return target
+        ema = self._u_ema.get(vav_id)
+        if ema is None:
+            return target
+        frac = float(np.clip(ema / self.SHIFT_FULL_U, -1.0, 1.0))
+        shift = min(float(self.flag("zone_shift_k")), 0.4 * (hi - lo)) * frac
+        return float(np.clip(target + shift, lo + 0.3, hi - 0.3))
 
     def _command_pi(self, obs, ctx: StepContext, ctrl, continuous) -> None:
         p = self.policy
