@@ -34,15 +34,22 @@ from smart_buildings.baselines.team_common import StepContext, TeamModule
 
 class Supervisor(TeamModule):
     FLAGS = {
-        # Ví dụ: "sup_early_start_fixed": False,
+        # v1 (ZT Best: _BaselinePolicy, _CoolingHoldPolicy, _ZonePIPolicy)
+        "sup_sensor_band": False,       # dải từng zone đọc từ cảm biến setpoint của zone
+        "sup_night_cool_ceiling": False,  # ngoài giờ làm: trần làm mát = trần comfort (297 K)
+        "sup_pi_hours": False,          # báo "giờ PI" cho zone/plant: ngày thường, từ giờ làm - prestart
+        "sup_prestart_h": 1.0,          # số giờ bật PI trước giờ làm
     }
 
     def plan(self, obs: np.ndarray) -> StepContext:
         p = self.policy
+        p.USE_SENSOR_BAND = bool(self.flag("sup_sensor_band"))
         hour, day = p._get_hour_and_day(obs)
         is_work = day < 5 and p.morning_start_hour <= hour < p.evening_start_hour
         low, high = p.comfort_temp_window if is_work else p.eco_temp_window
-        return StepContext(
+        if self.flag("sup_night_cool_ceiling") and not is_work:
+            high = p.comfort_temp_window[1]
+        ctx = StepContext(
             hour=hour,
             day=day,
             hour_frac=p.hour_frac(obs),
@@ -51,6 +58,16 @@ class Supervisor(TeamModule):
             high=float(high),
             mode="comfort" if is_work else "eco",
         )
+
+        prestart = float(self.flag("sup_prestart_h"))
+
+        pi_active = False
+        if self.flag("sup_pi_hours"):
+            pi_active = day < 5 and p.morning_start_hour - prestart <= hour < p.evening_start_hour
+        ctx.notes["sup.pi_active"] = pi_active
+        if pi_active:
+            ctx.mode = "pi"
+        return ctx
 
     def finalize(self, obs, ctx: StepContext, continuous, discrete) -> None:
         pass

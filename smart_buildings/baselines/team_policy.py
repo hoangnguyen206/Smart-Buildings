@@ -71,6 +71,8 @@ def parse_flag_overrides(spec: str | None) -> dict[str, Any]:
 class TeamPolicy(PIDWaterResetPolicy):
     # True: module ghi sai phần action -> báo lỗi ngay. Notebook nộp bài đặt False.
     STRICT = True
+    # Bộ cờ dùng khi không đặt TEAM_VERSION (xem team_versions.py).
+    DEFAULT_VERSION = "v0"
 
     def __init__(self, building_meta_data, action_spec=None, flags: dict[str, Any] | None = None):
         super().__init__(building_meta_data, action_spec)
@@ -82,7 +84,11 @@ class TeamPolicy(PIDWaterResetPolicy):
         self.modules: dict[str, TeamModule] = {
             "supervisor": self.supervisor, "plant": self.plant, "zone": self.zone}
 
-        overrides = parse_flag_overrides(os.environ.get("TEAM_FLAGS"))
+        # Phiên bản (bộ cờ) mặc định: DEFAULT_VERSION, đổi bằng TEAM_VERSION=v1/v2/...
+        from smart_buildings.baselines.team_versions import VERSIONS
+        version = os.environ.get("TEAM_VERSION") or self.DEFAULT_VERSION
+        overrides = dict(VERSIONS[version])
+        overrides.update(parse_flag_overrides(os.environ.get("TEAM_FLAGS")))
         overrides.update(flags or {})
         self._apply_flag_overrides(overrides)
         self._build_ownership()

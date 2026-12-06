@@ -44,3 +44,4 @@ smart_buildings/test_scenarios/
 /*.docx
 ~$*
 sbenv/
+results_local/

@@ -1,0 +1,187 @@
+"""Tạo notebook nộp Kaggle cho một phiên bản của policy `team`.
+
+Notebook nộp không có Internet và không import được repo này, nên toàn bộ code policy được
+chép vào notebook: mỗi file module một ô %%writefile (giáo viên đọc được code ngay trong
+notebook). Các file được ghi vào gói `team_pkg/` trong /kaggle/working, import
+`smart_buildings.baselines.X` đổi thành `team_pkg.X`.
+
+    python notebooks/build_submission.py --version v1
+    -> notebooks/submissions/submission_v1.ipynb
+
+Trên Kaggle: New Notebook -> File -> Import Notebook (chọn file .ipynb này) -> Add Input:
+cuộc thi neurips-2026-smart-buildings -> Settings: Internet OFF, Accelerator None ->
+Save Version (Save & Run All) -> khi chạy xong, Submit to Competition.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+BASELINES = REPO / "smart_buildings" / "baselines"
+
+# Thứ tự ghi file (gói tự chứa, chỉ cần numpy).
+MODULES = [
+    ("pid", "Organizer PIDPolicy (starter kit, Apache-2.0): nền của pid_water."),
+    ("pid_plus", "Organizer PIDWaterResetPolicy = pid_water (starter kit, Apache-2.0)."),
+    ("team_common", "Khung: StepContext + lớp nền TeamModule (cờ bật/tắt)."),
+    ("team_supervisor", "Module 3 – lịch vận hành: dải mục tiêu, giờ PI, hạ đêm/cuối tuần, chế độ lạnh."),
+    ("team_zone", "Module 1 – zone: damper + reheat; PI từng zone, dịch mục tiêu về mép rẻ."),
+    ("team_plant", "Module 2 – AHU + nước nóng: giữ AHU làm mát 24 h, hỗ trợ giờ PI, gió cấp theo trung vị."),
+    ("team_versions", "Bộ cờ của từng phiên bản (v0, v1, v2, ...)."),
+    ("team_policy", "Khung ghép 3 module: supervisor.plan -> zone -> plant -> supervisor.finalize."),
+]
+
+SETUP = '''\
+# Tìm thư mục dữ liệu cuộc thi (chứa kaggle_evaluation) và đưa lên sys.path.
+import os, sys, time
+from pathlib import Path
+
+SLUG = "neurips-2026-smart-buildings"
+candidates = [f"/kaggle/input/competitions/{SLUG}/", f"/kaggle/input/{SLUG}/"]
+COMPETITION_DATA_FOLDER = None
+for _ in range(30):
+    COMPETITION_DATA_FOLDER = next((c for c in candidates if Path(c, "kaggle_evaluation").is_dir()), None)
+    if COMPETITION_DATA_FOLDER is None and Path("/kaggle/input").is_dir():
+        found = sorted(p for p in list(Path("/kaggle/input").glob("*/kaggle_evaluation"))
+                       + list(Path("/kaggle/input").glob("*/*/kaggle_evaluation")) if SLUG in str(p))
+        if found:
+            COMPETITION_DATA_FOLDER = str(found[0].parent) + "/"
+    if COMPETITION_DATA_FOLDER:
+        break
+    time.sleep(10)
+if COMPETITION_DATA_FOLDER is None:
+    raise RuntimeError("Khong thay kaggle_evaluation: hay Add Input cuoc thi " + SLUG)
+for p in (COMPETITION_DATA_FOLDER + "kaggle_evaluation", COMPETITION_DATA_FOLDER):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+print("Du lieu cuoc thi:", COMPETITION_DATA_FOLDER)
+'''
+
+MKDIR = '''\
+# Gói chứa code policy (các ô %%writefile bên dưới ghi vào đây).
+import os
+os.makedirs("team_pkg", exist_ok=True)
+open("team_pkg/__init__.py", "w").close()
+'''
+
+LOAD = '''\
+# Nạp policy của nhóm, chọn phiên bản.
+import importlib, sys
+if "." not in sys.path:
+    sys.path.insert(0, ".")
+for name in [m for m in sys.modules if m.startswith("team_pkg")]:
+    del sys.modules[name]
+from team_pkg.team_policy import TeamPolicy
+
+TeamPolicy.DEFAULT_VERSION = %(version)r
+TeamPolicy.STRICT = False   # khi nộp: module ghi sai chỗ thì hoàn lại thay vì dừng
+os.environ.pop("TEAM_VERSION", None)
+os.environ.pop("TEAM_FLAGS", None)
+print("Phien ban:", TeamPolicy.DEFAULT_VERSION)
+'''
+
+SERVE = '''\
+# Phục vụ policy cho gateway của cuộc thi. Lớp bọc chỉ để không bao giờ gửi action sai:
+# kẹp vào action_spec, thay NaN, đúng dtype/shape; nếu policy lỗi thì giữ action an toàn
+# cho hết kịch bản đó (một lỗi không làm hỏng cả bài nộp).
+import traceback
+import numpy as np
+from kaggle_evaluation import smart_buildings_inference_server
+
+
+def _fix(values, shape, low, high, integer):
+    a = np.asarray(values, dtype=np.float64)
+    if a.shape != shape:
+        raise ValueError(f"shape {a.shape} != {shape}")
+    a = np.nan_to_num(a, nan=0.0, posinf=0.0, neginf=0.0)
+    if integer:
+        return np.clip(np.rint(a), low, high).astype(np.int32)
+    return np.clip(a, low, high).astype(np.float32)
+
+
+class SubmissionPolicy(smart_buildings_inference_server.Policy):
+    def __init__(self, building_meta_data, action_spec):
+        super().__init__(building_meta_data, action_spec)
+        c, d = action_spec["continuous_action"], action_spec["discrete_action"]
+        self._c = (tuple(c.shape), np.asarray(c.low, float), np.asarray(c.high, float))
+        self._d = (tuple(d.shape), np.asarray(d.low, float), np.asarray(d.high, float))
+        self._safe = {"continuous_action": _fix(np.zeros(self._c[0]), *self._c, False),
+                      "discrete_action": _fix(np.ones(self._d[0]), *self._d, True)}
+        self._failures = 0
+        self._impl = TeamPolicy(building_meta_data, action_spec)
+
+    def get_action(self, obs):
+        try:
+            a = self._impl.get_action(obs)
+            return {"continuous_action": _fix(a["continuous_action"], *self._c, False),
+                    "discrete_action": _fix(a["discrete_action"], *self._d, True)}
+        except Exception:
+            self._failures += 1
+            if self._failures == 1:
+                traceback.print_exc()
+                print("[submission] policy loi; giu action an toan den het kich ban", flush=True)
+            return {k: v.copy() for k, v in self._safe.items()}
+
+
+smart_buildings_inference_server.SmartBuildingsInferenceServer(SubmissionPolicy).run(
+    competition_data_folder=COMPETITION_DATA_FOLDER,
+)
+'''
+
+
+DESCRIPTION = {
+    "v1": "Policy `team` = pid_water + 3 module (supervisor / zone / plant), bộ cờ `v1` trong `team_versions.py`: "
+          "PI từng zone + giữ AHU làm mát 24 h + hỗ trợ giờ PI. Viết lại các lớp _CoolingHoldPolicy → _ZonePIPolicy → "
+          "_ZonePIEconFixPolicy của notebook *Probe ZT Best* (malyshevdanil, Apache-2.0).",
+}
+
+
+def _cell(kind: str, text: str) -> dict:
+    lines = text.splitlines(keepends=True)
+    cell = {"cell_type": kind, "metadata": {}, "source": lines}
+    if kind == "code":
+        cell.update(execution_count=None, outputs=[])
+    return cell
+
+
+def module_source(name: str) -> str:
+    src = (BASELINES / f"{name}.py").read_text(encoding="utf-8")
+    return src.replace("smart_buildings.baselines.", "team_pkg.")
+
+
+def build(version: str, out: Path) -> Path:
+    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO,
+                            capture_output=True, text=True).stdout.strip()
+    cells = [_cell("markdown", f"""\
+# Smart Buildings – bài nộp phiên bản `{version}`
+
+{DESCRIPTION.get(version, "")}
+Code từ repo hoangnguyen206/Smart-Buildings, commit `{commit}`.
+
+Chạy: Add Input cuộc thi, Internet OFF, rồi Save Version → Save & Run All; xong thì Submit.
+"""), _cell("code", SETUP), _cell("code", MKDIR)]
+    for name, desc in MODULES:
+        cells.append(_cell("markdown", f"### `{name}.py`\n{desc}"))
+        cells.append(_cell("code", f"%%writefile team_pkg/{name}.py\n" + module_source(name)))
+    cells.append(_cell("code", LOAD % {"version": version}))
+    cells.append(_cell("code", SERVE))
+    nb = {"cells": cells, "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python",
+                                                      "name": "python3"},
+                                       "language_info": {"name": "python"}},
+          "nbformat": 4, "nbformat_minor": 5}
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(nb, ensure_ascii=False, indent=1), encoding="utf-8")
+    return out
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--version", required=True)
+    ap.add_argument("--out", type=Path, default=None)
+    a = ap.parse_args()
+    path = build(a.version, a.out or REPO / "notebooks" / "submissions" / f"submission_{a.version}.ipynb")
+    print(path)
