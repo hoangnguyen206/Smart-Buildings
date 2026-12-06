@@ -141,6 +141,9 @@ DESCRIPTION = {
     "v1": "Policy `team` = pid_water + 3 module (supervisor / zone / plant), bộ cờ `v1` trong `team_versions.py`: "
           "PI từng zone + giữ AHU làm mát 24 h + hỗ trợ giờ PI. Viết lại các lớp _CoolingHoldPolicy → _ZonePIPolicy → "
           "_ZonePIEconFixPolicy của notebook *Probe ZT Best* (malyshevdanil, Apache-2.0).",
+    "v2": "Policy `team`, bộ cờ `v2`: v1 + gió cấp theo trung vị nhu cầu, áp tĩnh tối thiểu, dịch mục tiêu 0,6 K về mép rẻ, "
+          "hạ 2 K đêm / 6 K cuối tuần, chế độ lạnh thích nghi = toàn bộ *Probe ZT Best* (malyshevdanil, Apache-2.0), "
+          "viết lại trong khung 3 module.",
 }
 
 

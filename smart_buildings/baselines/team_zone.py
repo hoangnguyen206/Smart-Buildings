@@ -89,6 +89,12 @@ class ZoneController(TeamModule):
     def _target(self, obs, ctx: StepContext, vav_id: str, lo: float, hi: float) -> float:
         p = self.policy
         target = 0.5 * (lo + hi)
+        # Thời tiết mát (chế độ lạnh thích nghi): nhắm thấp hơn tâm dải khi ngoài trời lạnh hơn.
+        cold_shift = ctx.notes.get("sup.cold_shift_k", 0.0)
+        if cold_shift > 0:
+            outside = p.outside_kelvin_first(obs)
+            if outside is not None and outside < target:
+                target -= min(cold_shift, 0.4 * (hi - lo))
         if not self.flag("zone_shift"):
             return target
         ema = self._u_ema.get(vav_id)

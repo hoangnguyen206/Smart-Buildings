@@ -6,7 +6,7 @@ Mỗi phiên bản = một bộ cờ cho 3 module. Chọn bằng biến môi tr�
 Kiểm tra khung 3 module cho action giống hệt bản port ZT Best (repo bài 4,
 reference/ref_ztbest.py):
 
-    python -m smart_buildings.baselines.team_versions --version v1 --steps 2016
+    python -m smart_buildings.baselines.team_versions --version v2 --steps 2016
 """
 
 from __future__ import annotations
@@ -21,10 +21,22 @@ V1 = {
     "plant_pi_support": True,
 }
 
-VERSIONS = {"v0": {}, "v1": V1}
+V2 = {
+    **V1,
+    "sup_night_cool_ceiling": False,
+    "sup_prestart_h": 2.0,
+    "sup_night_drop_k": 2.0,
+    "sup_weekend_drop_k": 6.0,
+    "sup_adaptive_cold": True,
+    "zone_shift": True,
+    "plant_median_supply": True,
+    "plant_min_pressure": True,
+}
+
+VERSIONS = {"v0": {}, "v1": V1, "v2": V2}
 
 # Lớp tham chiếu trong bản port ZT Best tương ứng mỗi phiên bản.
-REFERENCE_CLASS = {"v1": "_ZonePIEconFixPolicy"}
+REFERENCE_CLASS = {"v1": "_ZonePIEconFixPolicy", "v2": "RefZtBest"}
 
 
 def _check(version: str, building: str, weather: str, steps: int) -> int:
@@ -64,7 +76,7 @@ if __name__ == "__main__":
     import sys
 
     ap = argparse.ArgumentParser()
-    ap.add_argument("--version", default="v1")
+    ap.add_argument("--version", default="v2")
     ap.add_argument("--building", default="building_train_1")
     ap.add_argument("--weather", default="atlanta_2")
     ap.add_argument("--steps", type=int, default=2016)

@@ -93,6 +93,9 @@ class TeamPolicy(PIDWaterResetPolicy):
         self._apply_flag_overrides(overrides)
         self._build_ownership()
         self.violations: list[str] = []
+        # Hạ cận dưới (K) cho bước hiện tại, do supervisor đặt (hạ đêm / cuối tuần).
+        # Áp vào dải từng zone và vào sai số AHU; 0 = giống pid_water.
+        self.band_drop = 0.0
 
     @property
     def name(self) -> str:
@@ -140,6 +143,17 @@ class TeamPolicy(PIDWaterResetPolicy):
 
     def comfort_mode_soon(self, obs: np.ndarray) -> float:
         return float(obs[self._comfort_soon_idx]) if self._comfort_soon_idx is not None else 0.0
+
+    def _zone_band(self, obs, vav_id, low, high):
+        lo, hi = super()._zone_band(obs, vav_id, low, high)
+        return lo - self.band_drop, hi
+
+    def _ahu_error(self, obs, ctrl, low, high):
+        return super()._ahu_error(obs, ctrl, low - self.band_drop, high)
+
+    def outside_kelvin_first(self, obs: np.ndarray) -> float | None:
+        """Nhiệt độ ngoài trời (K) của cảm biến AHU đầu tiên (như ZT Best dùng)."""
+        return float(obs[self._oat_indices[0]]) if self._oat_indices else None
 
     @property
     def holidays(self):

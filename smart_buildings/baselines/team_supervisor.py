@@ -39,7 +39,22 @@ class Supervisor(TeamModule):
         "sup_night_cool_ceiling": False,  # ngoài giờ làm: trần làm mát = trần comfort (297 K)
         "sup_pi_hours": False,          # báo "giờ PI" cho zone/plant: ngày thường, từ giờ làm - prestart
         "sup_prestart_h": 1.0,          # số giờ bật PI trước giờ làm
+        # v2 (ZT Best: _TunedPIPolicy, _AdaptiveColdPolicy, _APResearchPolicy)
+        "sup_night_drop_k": 0.0,        # hạ cận dưới ngoài giờ PI (K); ZT Best: 2
+        "sup_weekend_drop_k": 0.0,      # hạ thêm cuối tuần ngoài giờ PI (K); ZT Best: 6
+        "sup_adaptive_cold": False,     # chế độ theo EMA nhiệt độ ngoài trời (288 bước)
     }
+
+    # Hằng số chế độ lạnh thích nghi (ZT Best _AdaptiveColdPolicy)
+    EXTREME_BELOW_C = -15.0
+    MILD_BELOW_C = 12.0
+    EXTREME_PRESTART_H = 4.0
+    MILD_SHIFT_K = 0.5
+    OAT_EMA_STEPS = 288
+
+    def __init__(self, policy):
+        super().__init__(policy)
+        self._oat_ema = None
 
     def plan(self, obs: np.ndarray) -> StepContext:
         p = self.policy
@@ -59,7 +74,22 @@ class Supervisor(TeamModule):
             mode="comfort" if is_work else "eco",
         )
 
+        # Chế độ lạnh thích nghi: EMA nhiệt độ ngoài trời quyết định prestart và dịch mục tiêu.
         prestart = float(self.flag("sup_prestart_h"))
+        cold_shift = 0.0
+        if self.flag("sup_adaptive_cold"):
+            oat = p.outside_kelvin_first(obs)
+            if oat is not None:
+                c = oat - 273.15
+                self._oat_ema = c if self._oat_ema is None else self._oat_ema + (c - self._oat_ema) / self.OAT_EMA_STEPS
+            ema = self._oat_ema
+            extreme = ema is not None and ema < self.EXTREME_BELOW_C
+            mild = ema is not None and not extreme and ema < self.MILD_BELOW_C
+            if extreme:
+                prestart = self.EXTREME_PRESTART_H
+            if mild:
+                cold_shift = self.MILD_SHIFT_K
+        ctx.notes["sup.cold_shift_k"] = cold_shift
 
         pi_active = False
         if self.flag("sup_pi_hours"):
@@ -67,6 +97,13 @@ class Supervisor(TeamModule):
         ctx.notes["sup.pi_active"] = pi_active
         if pi_active:
             ctx.mode = "pi"
+
+        drop = 0.0
+        if not pi_active:
+            drop += float(self.flag("sup_night_drop_k"))
+            if day >= 5:
+                drop += float(self.flag("sup_weekend_drop_k"))
+        p.band_drop = drop
         return ctx
 
     def finalize(self, obs, ctx: StepContext, continuous, discrete) -> None:
