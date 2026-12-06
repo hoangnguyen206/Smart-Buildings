@@ -80,8 +80,11 @@ from team_pkg.team_policy import TeamPolicy
 TeamPolicy.DEFAULT_VERSION = %(version)r
 TeamPolicy.STRICT = False   # khi nộp: module ghi sai chỗ thì hoàn lại thay vì dừng
 os.environ.pop("TEAM_VERSION", None)
-os.environ.pop("TEAM_FLAGS", None)
-print("Phien ban:", TeamPolicy.DEFAULT_VERSION)
+if %(flags)r:
+    os.environ["TEAM_FLAGS"] = %(flags)r   # thí nghiệm: ghi đè cờ của phiên bản
+else:
+    os.environ.pop("TEAM_FLAGS", None)
+print("Phien ban:", TeamPolicy.DEFAULT_VERSION, "| TEAM_FLAGS:", os.environ.get("TEAM_FLAGS", ""))
 '''
 
 SERVE = '''\
@@ -134,6 +137,7 @@ smart_buildings_inference_server.SmartBuildingsInferenceServer(SubmissionPolicy)
 
 
 DESCRIPTION = {
+    "v0": "Policy `team` với bộ cờ `v0` (mọi cờ tắt) = đúng pid_water của ban tổ chức: mốc so sánh.",
     "v1": "Policy `team` = pid_water + 3 module (supervisor / zone / plant), bộ cờ `v1` trong `team_versions.py`: "
           "PI từng zone + giữ AHU làm mát 24 h + hỗ trợ giờ PI. Viết lại các lớp _CoolingHoldPolicy → _ZonePIPolicy → "
           "_ZonePIEconFixPolicy của notebook *Probe ZT Best* (malyshevdanil, Apache-2.0).",
@@ -153,21 +157,22 @@ def module_source(name: str) -> str:
     return src.replace("smart_buildings.baselines.", "team_pkg.")
 
 
-def build(version: str, out: Path) -> Path:
+def build(version: str, out: Path, flags: str = "", title: str = "") -> Path:
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO,
                             capture_output=True, text=True).stdout.strip()
     cells = [_cell("markdown", f"""\
 # Smart Buildings – bài nộp phiên bản `{version}`
 
 {DESCRIPTION.get(version, "")}
-Code từ repo hoangnguyen206/Smart-Buildings, commit `{commit}`.
+{f"**Thí nghiệm {title}** – trên nền `{version}`, ghi đè: `{flags}`" if title else ""}
+Code từ repo hoangnguyen206/Smart-Buildings, nhánh `hoang`.
 
 Chạy: Add Input cuộc thi, Internet OFF, rồi Save Version → Save & Run All; xong thì Submit.
 """), _cell("code", SETUP), _cell("code", MKDIR)]
     for name, desc in MODULES:
         cells.append(_cell("markdown", f"### `{name}.py`\n{desc}"))
         cells.append(_cell("code", f"%%writefile team_pkg/{name}.py\n" + module_source(name)))
-    cells.append(_cell("code", LOAD % {"version": version}))
+    cells.append(_cell("code", LOAD % {"version": version, "flags": flags}))
     cells.append(_cell("code", SERVE))
     nb = {"cells": cells, "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python",
                                                       "name": "python3"},
@@ -182,6 +187,9 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", required=True)
     ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--flags", default="", help="TEAM_FLAGS, ví dụ plant_cool_hold=0")
+    ap.add_argument("--title", default="", help="tên thí nghiệm, ví dụ exp02_pi_only")
     a = ap.parse_args()
-    path = build(a.version, a.out or REPO / "notebooks" / "submissions" / f"submission_{a.version}.ipynb")
+    name = a.title or f"submission_{a.version}"
+    path = build(a.version, a.out or REPO / "notebooks" / "submissions" / f"{name}.ipynb", a.flags, a.title)
     print(path)
