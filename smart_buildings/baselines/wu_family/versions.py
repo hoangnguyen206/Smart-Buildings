@@ -2,6 +2,8 @@
 
     v3  "wu"      Wu – CPU A alpha 0.75: mô hình nhiệt RLS từng zone, bù trễ cảm biến 1 bước,
                   tìm điểm vận hành AHU rẻ nhất, ensemble 2 MLP sửa sai số (alpha = 0.75).
+    v4  "ctrlw5"  CtrlW5-278 (bài 4): CtrlW (trọng số nhiên liệu theo reward, nhả ngày lễ,
+                  bật sớm 2 h) + CtrlW2/W4 + sàn đêm 278 K, nước nóng 336,3 K.
 
 Mỗi lớp nhận PARAMS ghi đè qua biến môi trường WU_PARAMS (JSON) để chạy ablation, ví dụ
 WU_PARAMS='{"residual_alpha": 0}'.
@@ -12,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 
+from .ctrl_w5 import CtrlW5
 from .wu_core import ResidualEnsemble, ResidualPolicy
 from .wu_weights import members as _wu_members
 
@@ -33,3 +36,13 @@ class WuPolicy(ResidualPolicy):
                          correction_limit=float(p["correction_limit"]),
                          disagreement_limit=float(p["disagreement_limit"]))
 
+
+class CtrlW5_278(CtrlW5):
+    """v4: CtrlW5 với sàn đêm 278 K (bản 'CtrlW5-278' trong paper bài 4)."""
+
+    PARAMS = {**CtrlW5.PARAMS, "standby_minimum": 278.0}
+
+    def __init__(self, building_meta_data, action_spec=None):
+        if _overrides():
+            self.PARAMS = {**type(self).PARAMS, **_overrides()}
+        super().__init__(building_meta_data, action_spec)

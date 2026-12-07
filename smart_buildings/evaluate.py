@@ -44,7 +44,7 @@ from smart_buildings.baselines.pid import PIDPolicy
 # from. They are base classes, not runnable policies, so only the leaf is
 # imported here.
 from smart_buildings.baselines.pid_plus import PIDWaterResetPolicy
-from smart_buildings.baselines.wu_family.versions import WuPolicy
+from smart_buildings.baselines.wu_family.versions import CtrlW5_278, WuPolicy
 from smart_buildings.baselines.team_policy import TeamPolicy
 from smart_buildings.baselines.transfer_policy import TransferPolicy
 
@@ -94,8 +94,9 @@ POLICY_MAP: dict[str, type[Any]] = {
     "transfer": TransferPolicy,
     # Policy của nhóm (baselines/team_policy.py).
     "team": TeamPolicy,
-    # v3: họ controller Wu / bài 4 (baselines/wu_family, Apache-2.0).
+    # v3–v4: họ controller Wu / bài 4 (baselines/wu_family, Apache-2.0).
     "wu": WuPolicy,
+    "ctrlw5": CtrlW5_278,
     # The baseline set.
     "bang_bang": BangBangPolicy,
     "fixed_setpoint": FixedSetpointPolicy,
