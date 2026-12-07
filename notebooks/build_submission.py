@@ -35,6 +35,18 @@ MODULES = [
     ("team_policy", "Khung ghép 3 module: supervisor.plan -> zone -> plant -> supervisor.finalize."),
 ]
 
+# v3: họ controller Wu / bài 4 (baselines/wu_family), chép nguyên văn, Apache-2.0.
+WU_MODULES = [
+    ("__init__", "Ghi nguồn họ Wu / bài 4."),
+    ("wu_core", "Wu – CPU A alpha 0.75 (Daniel Wu, Apache-2.0): mô hình nhiệt RLS từng zone, bù trễ cảm biến, "
+                "tìm điểm vận hành AHU, ensemble 2 MLP sửa sai số."),
+    ("wu_weights", "Trọng số 2 MLP của Wu (nén base64)."),
+    ("versions", "Lớp của nhóm cho v3 (WuPolicy), v4 (CtrlW5_278), v5 (CtrlXV7)."),
+]
+WU_VERSIONS = {
+    "v3": ("versions", "WuPolicy", None),
+}
+
 SETUP = '''\
 # Tìm thư mục dữ liệu cuộc thi (chứa kaggle_evaluation) và đưa lên sys.path.
 import os, sys, time
@@ -136,6 +148,22 @@ smart_buildings_inference_server.SmartBuildingsInferenceServer(SubmissionPolicy)
 '''
 
 
+LOAD_WU = '''\
+# Nạp policy phiên bản %(version)s: team_pkg.wu_family.%(module)s.%(cls)s
+import sys
+if "." not in sys.path:
+    sys.path.insert(0, ".")
+for name in [m for m in sys.modules if m.startswith("team_pkg")]:
+    del sys.modules[name]
+if %(flags)r:
+    os.environ["WU_PARAMS"] = %(flags)r   # thí nghiệm: ghi đè PARAMS (JSON)
+else:
+    os.environ.pop("WU_PARAMS", None)
+from team_pkg.wu_family.%(module)s import %(cls)s as PolicyImpl
+print("Phien ban %(version)s:", PolicyImpl.__name__)
+'''
+
+
 DESCRIPTION = {
     "v0": "Policy `team` với bộ cờ `v0` (mọi cờ tắt) = đúng pid_water của ban tổ chức: mốc so sánh.",
     "v1": "Policy `team` = pid_water + 3 module (supervisor / zone / plant), bộ cờ `v1` trong `team_versions.py`: "
@@ -144,6 +172,8 @@ DESCRIPTION = {
     "v2": "Policy `team`, bộ cờ `v2`: v1 + gió cấp theo trung vị nhu cầu, áp tĩnh tối thiểu, dịch mục tiêu 0,6 K về mép rẻ, "
           "hạ 2 K đêm / 6 K cuối tuần, chế độ lạnh thích nghi = toàn bộ *Probe ZT Best* (malyshevdanil, Apache-2.0), "
           "viết lại trong khung 3 module.",
+    "v3": "Đổi nền sang bộ của Wu – *CPU A alpha 0.75* (Daniel Wu, Apache-2.0), bản đóng gói của repo "
+          "MorS1337/sb26-stop-heating (Apache-2.0).",
 }
 
 
@@ -172,11 +202,21 @@ Code từ repo hoangnguyen206/Smart-Buildings, nhánh `hoang`.
 
 Chạy: Add Input cuộc thi, Internet OFF, rồi Save Version → Save & Run All; xong thì Submit.
 """), _cell("code", SETUP), _cell("code", MKDIR)]
-    for name, desc in MODULES:
-        cells.append(_cell("markdown", f"### `{name}.py`\n{desc}"))
-        cells.append(_cell("code", f"%%writefile team_pkg/{name}.py\n" + module_source(name)))
-    cells.append(_cell("code", LOAD % {"version": version, "flags": flags}))
-    cells.append(_cell("code", SERVE))
+    if version in WU_VERSIONS:
+        module, cls, _ = WU_VERSIONS[version]
+        cells.append(_cell("code", 'os.makedirs("team_pkg/wu_family", exist_ok=True)\n'))
+        for name, desc in WU_MODULES:
+            src = (BASELINES / "wu_family" / f"{name}.py").read_text(encoding="utf-8")
+            cells.append(_cell("markdown", f"### `wu_family/{name}.py`\n{desc}"))
+            cells.append(_cell("code", f"%%writefile team_pkg/wu_family/{name}.py\n" + src))
+        cells.append(_cell("code", LOAD_WU % {"version": version, "module": module, "cls": cls, "flags": flags}))
+        cells.append(_cell("code", SERVE.replace("TeamPolicy(building_meta_data", "PolicyImpl(building_meta_data")))
+    else:
+        for name, desc in MODULES:
+            cells.append(_cell("markdown", f"### `{name}.py`\n{desc}"))
+            cells.append(_cell("code", f"%%writefile team_pkg/{name}.py\n" + module_source(name)))
+        cells.append(_cell("code", LOAD % {"version": version, "flags": flags}))
+        cells.append(_cell("code", SERVE))
     nb = {"cells": cells, "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python",
                                                       "name": "python3"},
                                        "language_info": {"name": "python"}},
@@ -190,7 +230,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", required=True)
     ap.add_argument("--out", type=Path, default=None)
-    ap.add_argument("--flags", default="", help="TEAM_FLAGS, ví dụ plant_cool_hold=0")
+    ap.add_argument("--flags", default="", help="TEAM_FLAGS (v0–v2) hoặc WU_PARAMS JSON (v3+)")
     ap.add_argument("--title", default="", help="tên thí nghiệm, ví dụ exp02_pi_only")
     a = ap.parse_args()
     name = a.title or f"submission_{a.version}"
