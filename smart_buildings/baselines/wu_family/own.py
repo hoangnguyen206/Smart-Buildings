@@ -44,6 +44,11 @@ class CtrlXOwn(CtrlXV7):
         "rls_reach_tol_K": 0.1,
         "rls_max_wait_h": 4.0,      # chưa vào dải sau chừng này giờ: ghi nhận giá trị bị chặn
         "rls_min_gap_K": 0.3,       # buổi sáng nhóm gần như đã ấm: không đủ thông tin để học
+        # --- exp27: thả sâu khi nhà trống dài, sàn "còn kịp làm ấm" tính từ chính mô hình RLS ---
+        "deep_setback_enabled": False,
+        "deep_floor": 262.0,        # sàn khi còn rất xa giờ làm (gần như thả trôi)
+        "deep_safety": 1.3,         # nhân thời gian làm ấm dự đoán cho chắc
+        "deep_buffer_h": 0.5,       # trừ hao trước giờ làm
     }
 
     N_FEAT = 3
@@ -68,6 +73,14 @@ class CtrlXOwn(CtrlXV7):
         self._window_gap = None        # gap lúc mở cửa sổ, để ước lượng phần nguội thêm
         self._cool_rate = np.zeros(n)  # K/giờ nguội thêm từ lúc mở cửa sổ đến lúc gọi sưởi (EMA)
         self.warmup_log: list[dict] = []
+        # exp27: sàn thả sâu. Sàn gốc (278 K của CtrlX) chỉ còn là dự phòng khi nhóm chưa học đủ.
+        self._deep = bool(p["deep_setback_enabled"])
+        self._fallback_floor = float(self.parameters["standby_minimum"])
+        if self._deep:
+            self._deep_floor = float(p["deep_floor"])
+            self._deep_safety = float(p["deep_safety"])
+            self._deep_buffer = float(p["deep_buffer_h"])
+            self.parameters["standby_minimum"] = min(self._deep_floor, self._fallback_floor)
 
     # ------------------------------------------------------------------ helpers
     def _outside_mean(self, obs) -> float:
@@ -89,6 +102,60 @@ class CtrlXOwn(CtrlXV7):
         self._theta[g] = th + k * (y - x @ th)
         self._P[g] = (P - np.outer(k, Px)) / lam
         self._samples[g] += 1
+
+    # ------------------------------------------------------------------ exp27: sàn còn kịp làm ấm
+    def _hours_to_next_comfort(self, obs) -> float:
+        """Số giờ tới lúc bắt đầu comfort của ngày làm việc kế tiếp (thứ Hai–Sáu)."""
+        hour = self._hour(obs)
+        weekday = self._weekday(obs)
+        if weekday is None:
+            return (self.start_hour - hour) % 24.0
+        if weekday <= 4 and hour < self.start_hour:
+            return self.start_hour - hour
+        hours = 24.0 - hour + self.start_hour
+        day = (weekday + 1) % 7
+        while day >= 5:
+            hours += 24.0
+            day = (day + 1) % 7
+        return hours
+
+    def _recoverable_floor(self, obs, temperature) -> np.ndarray:
+        """Sàn thấp nhất mà mỗi nhóm AHU vẫn làm ấm kịp tới giờ làm, theo mô hình RLS của v6.
+
+        Mô hình v6:  T_warm = θ0 + θ1·gap + θ2·x,  x = (T_comfort_low − T_ngoài)/10.
+        Đảo lại với thời gian còn lại H (đã trừ hao và chia hệ số an toàn):
+            gap_max = (H/safety − θ0 − θ2·x) / θ1,   sàn = T_comfort_low − gap_max.
+        Còn xa giờ làm (cuối tuần) thì gap_max lớn, sàn chạm deep_floor: nhà thả trôi.
+        Càng gần giờ làm, sàn càng nâng lên theo đúng tốc độ làm ấm mà nhóm đã đo được.
+        Nhóm chưa có đủ buổi sáng để học thì giữ sàn gốc (278 K).
+        """
+        floor = np.full(self.n_zones, self._fallback_floor)
+        # Sau một đêm thường (nhà vừa có người hôm qua) sàn không vượt sàn gốc: buổi sáng để
+        # nguyên cho cơ chế của v6. Chỉ sau quãng trống dài (cuối tuần, ngày lễ) sàn mới được
+        # nâng quá 278 K để bắt đầu làm ấm sớm hơn các ramp 3 giờ cố định.
+        long_setback = self.step_count - self._last_occupied_step > self.night_lift_long_steps
+        cap = np.inf if long_setback else self._fallback_floor
+        remaining = self._hours_to_next_comfort(obs)
+        budget = max(remaining - self._deep_buffer, 0.0) / max(self._deep_safety, 1e-6)
+        x = (self.comfort_band[0] - self._outside_mean(obs)) / 10.0
+        for g, group in enumerate(self.groups):
+            if not group.size or self._samples[g] < self._rls_min:
+                continue
+            th0, th1, th2 = self._theta[g]
+            slope = max(float(th1), 0.02)        # ít nhất 0,02 h/K: chặn mô hình học ra hệ số ~0
+            gap_max = (budget - float(th0) - float(th2) * x) / slope
+            floor[group] = max(self._deep_floor, min(self.comfort_band[0] - gap_max, cap, self.comfort_band[0]))
+        return floor
+
+    def _band(self, obs, temperature):
+        low, high, now = super()._band(obs, temperature)
+        if self._deep and not now:
+            floor = self._recoverable_floor(obs, temperature)
+            recovery = max(1.0, float(self.parameters["recovery_steps"]))
+            floor = np.minimum(floor, temperature + np.maximum((floor - temperature) / recovery, 0.0))
+            low = np.maximum(low, floor)
+            self._last_low = low.copy()
+        return low, high, now
 
     # ------------------------------------------------------------------ quyết định
     def _lead_band(self, obs, low, temperature):
