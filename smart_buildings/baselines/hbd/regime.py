@@ -5,6 +5,8 @@ Nguồn: notebook Kaggle công khai *alifeofavibecoder* (elreyleon), chép nguy�
 REGIME_PARAMS và TunedPolicy; chỉ đổi dòng import để dùng dispatch.py trong gói này.
 """
 
+import numpy as np
+
 from .dispatch import HeatBalanceDispatchPolicy
 
 # ---------------------------------------------------------------------------------------------------------------
