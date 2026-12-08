@@ -8,6 +8,7 @@ Mỗi lần thử một thay đổi, thêm **một dòng mới lên đầu bản
 
 | Ngày | Phiên bản | Người | Thay đổi | Điểm 30 train | Điểm 10 dev | Điểm validation | Public LB | Commit | Ghi chú |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| | v6-own | Hoàng | Policy `own` = CtrlX + cổng khởi động muộn học bằng RLS: mỗi nhóm AHU học thời gian làm ấm T = θ0 + θ1·gap + θ2·(T_low − T_ngoài)/10 từ các buổi sáng trước, thay ngưỡng cố định 6 K | | | | | | Dự đoán thấp hơn CtrlX 0,3–1 %. Log sai số dự đoán: `WARMUP_LOG=<thư mục>`. P8: `rls_forget`, `rls_safety`. Notebook: `submission_v6.ipynb` |
 | | v5-ctrlx | Hoàng | Policy `ctrlx` = CtrlX v7 (13 cơ chế), tank hold tắt | | | | | | Dự đoán 0,0068, LB cũ 0,0100. P7: `WU_PARAMS='{"arrival_lead_hours": 1.0}'`. Notebook: `submission_v5.ipynb` |
 | | v4-night | Hoàng | Policy `ctrlw5` = CtrlW5 với sàn đêm 278 K, nước nóng 336,3 K (bài 4) | | | | | | Dự đoán 0,0070, LB cũ 0,0103. P5: `WU_PARAMS='{"standby_minimum": 285}'`. Notebook: `submission_v4.ipynb` |
 | | v3-wu | Hoàng | Đổi nền: policy `wu` = Wu – CPU A alpha 0.75 (RLS từng zone, bù trễ 1 bước, tìm điểm vận hành AHU, 2 MLP sửa sai số), chép từ repo bài 4 (`baselines/wu_family`) | | | | | | Dự đoán 0,0073 (30 train), LB cũ 0,0106. Ablation MLP: `WU_PARAMS='{"residual_alpha": 0}'` (dự đoán kém hơn ~0,8 %), P4 alpha = 1 (~2,8 %). Notebook: `submission_v3.ipynb` |
