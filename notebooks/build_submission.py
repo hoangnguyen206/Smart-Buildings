@@ -56,6 +56,19 @@ WU_VERSIONS = {
     "v6": ("own", "CtrlXOwn", None),
 }
 
+# Hướng mới sau v6: họ Heat-Balance Dispatch (baselines/hbd), chép từ notebook Kaggle công khai.
+HBD_MODULES = [
+    ("__init__", "Ghi nguồn họ Heat-Balance Dispatch."),
+    ("dispatch", "HeatBalanceDispatchPolicy (notebook công khai SmartBuildingbynmindui): mô hình cân bằng nhiệt "
+                 "từng zone học online, chọn điểm vận hành AHU rẻ nhất, nhả zone trống theo bước nhiệt 70 W/người."),
+    ("regime", "RegimeHBD / TunedPolicy (notebook công khai alifeofavibecoder): hai bộ hằng số ấm / lạnh "
+               "tinh chỉnh bằng CMA-ES, chuyển ở −16 °C."),
+]
+HBD_VERSIONS = {
+    "hbd": ("dispatch", "HeatBalanceDispatchPolicy"),
+    "hbd_regime": ("regime", "TunedPolicy"),
+}
+
 SETUP = '''\
 # Tìm thư mục dữ liệu cuộc thi (chứa kaggle_evaluation) và đưa lên sys.path.
 import os, sys, time
@@ -173,6 +186,18 @@ print("Phien ban %(version)s:", PolicyImpl.__name__)
 '''
 
 
+LOAD_HBD = '''\
+# Nạp policy %(version)s: team_pkg.hbd.%(module)s.%(cls)s
+import sys
+if "." not in sys.path:
+    sys.path.insert(0, ".")
+for name in [m for m in sys.modules if m.startswith("team_pkg")]:
+    del sys.modules[name]
+from team_pkg.hbd.%(module)s import %(cls)s as PolicyImpl
+print("Phien ban %(version)s:", PolicyImpl.__name__)
+'''
+
+
 DESCRIPTION = {
     "v0": "Policy `team` với bộ cờ `v0` (mọi cờ tắt) = đúng pid_water của ban tổ chức: mốc so sánh.",
     "v1": "Policy `team` = pid_water + 3 module (supervisor / zone / plant), bộ cờ `v1` trong `team_versions.py`: "
@@ -186,6 +211,10 @@ DESCRIPTION = {
     "v4": "CtrlW5-278 (paper *Stop Heating an Empty Building*, repo MorS1337/sb26-stop-heating, Apache-2.0): "
           "lớp giám sát CtrlW trên nền Wu + sàn đêm 278 K + nước nóng 336,3 K.",
     "v5": "CtrlX v7 (repo MorS1337/sb26-stop-heating, Apache-2.0), các tuỳ chọn tank hold tắt.",
+    "hbd": "Hướng mới: bộ điều khiển Heat-Balance Dispatch viết từ phương trình của simulator "
+           "(notebook Kaggle công khai *SmartBuildingbynmindui*), không dùng nền Wu/CtrlX.",
+    "hbd_regime": "Heat-Balance Dispatch với hai bộ hằng số theo thời tiết, tinh chỉnh bằng CMA-ES "
+                  "(notebook Kaggle công khai *alifeofavibecoder*).",
     "v6": "Cải tiến riêng của nhóm trên CtrlX v7: mỗi nhóm AHU học bằng RLS thời gian làm ấm buổi sáng "
           "(theo chênh nhiệt độ và nhiệt độ ngoài trời) để thay cổng khởi động muộn cố định 6 K của CtrlX.",
 }
@@ -224,6 +253,15 @@ Chạy: Add Input cuộc thi, Internet OFF, rồi Save Version → Save & Run Al
             cells.append(_cell("markdown", f"### `wu_family/{name}.py`\n{desc}"))
             cells.append(_cell("code", f"%%writefile team_pkg/wu_family/{name}.py\n" + src))
         cells.append(_cell("code", LOAD_WU % {"version": version, "module": module, "cls": cls, "flags": flags}))
+        cells.append(_cell("code", SERVE.replace("TeamPolicy(building_meta_data", "PolicyImpl(building_meta_data")))
+    elif version in HBD_VERSIONS:
+        module, cls = HBD_VERSIONS[version]
+        cells.append(_cell("code", 'os.makedirs("team_pkg/hbd", exist_ok=True)\n'))
+        for name, desc in HBD_MODULES:
+            src = (BASELINES / "hbd" / f"{name}.py").read_text(encoding="utf-8")
+            cells.append(_cell("markdown", f"### `hbd/{name}.py`\n{desc}"))
+            cells.append(_cell("code", f"%%writefile team_pkg/hbd/{name}.py\n" + src))
+        cells.append(_cell("code", LOAD_HBD % {"version": version, "module": module, "cls": cls}))
         cells.append(_cell("code", SERVE.replace("TeamPolicy(building_meta_data", "PolicyImpl(building_meta_data")))
     else:
         for name, desc in MODULES:
