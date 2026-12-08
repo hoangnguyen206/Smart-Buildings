@@ -1,4 +1,4 @@
-"""Các phiên bản từ v3 của nhóm trên nền họ controller Wu / bài 4.
+"""Các phiên bản v3–v6 của nhóm trên nền họ controller Wu / bài 4.
 
     v3  "wu"      Wu – CPU A alpha 0.75: mô hình nhiệt RLS từng zone, bù trễ cảm biến 1 bước,
                   tìm điểm vận hành AHU rẻ nhất, ensemble 2 MLP sửa sai số (alpha = 0.75).
