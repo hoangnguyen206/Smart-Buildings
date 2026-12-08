@@ -35,7 +35,7 @@ MODULES = [
     ("team_policy", "Khung ghép 3 module: supervisor.plan -> zone -> plant -> supervisor.finalize."),
 ]
 
-# v3–v4: họ controller Wu / bài 4 (baselines/wu_family), chép nguyên văn, Apache-2.0.
+# v3–v5: họ controller Wu / bài 4 (baselines/wu_family), chép nguyên văn, Apache-2.0.
 WU_MODULES = [
     ("__init__", "Ghi nguồn họ Wu / bài 4."),
     ("wu_core", "Wu – CPU A alpha 0.75 (Daniel Wu, Apache-2.0): mô hình nhiệt RLS từng zone, bù trễ cảm biến, "
@@ -45,11 +45,13 @@ WU_MODULES = [
     ("ctrl_w2", "CtrlW2 (bài 4): horizon preheat thích nghi."),
     ("ctrl_w4", "CtrlW4 (bài 4): nâng sàn đêm trước rạng sáng."),
     ("ctrl_w5", "CtrlW5 (bài 4): thả sàn đêm, nước nóng 336,3 K."),
+    ("ctrl_x", "CtrlX v7 (bài 4): 13 cơ chế; tank hold tắt."),
     ("versions", "Lớp của nhóm cho v3 (WuPolicy), v4 (CtrlW5_278), v5 (CtrlXV7)."),
 ]
 WU_VERSIONS = {
     "v3": ("versions", "WuPolicy", None),
     "v4": ("versions", "CtrlW5_278", None),
+    "v5": ("versions", "CtrlXV7", None),
 }
 
 SETUP = '''\
@@ -181,6 +183,7 @@ DESCRIPTION = {
           "MorS1337/sb26-stop-heating (Apache-2.0).",
     "v4": "CtrlW5-278 (paper *Stop Heating an Empty Building*, repo MorS1337/sb26-stop-heating, Apache-2.0): "
           "lớp giám sát CtrlW trên nền Wu + sàn đêm 278 K + nước nóng 336,3 K.",
+    "v5": "CtrlX v7 (repo MorS1337/sb26-stop-heating, Apache-2.0), các tuỳ chọn tank hold tắt.",
 }
 
 
