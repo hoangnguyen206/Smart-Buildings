@@ -49,6 +49,12 @@ class CtrlXOwn(CtrlXV7):
         "deep_floor": 262.0,        # sàn khi còn rất xa giờ làm (gần như thả trôi)
         "deep_safety": 1.3,         # nhân thời gian làm ấm dự đoán cho chắc
         "deep_buffer_h": 0.5,       # trừ hao trước giờ làm
+        # --- exp28: mức nạp nước nóng buổi sáng học từ các buổi sáng trước ---
+        "water_learn_enabled": False,
+        "water_learn_safety": 1.5,  # nhân nhu cầu dự đoán
+        "water_learn_margin_K": 2.0,
+        "water_learn_forget": 0.9,  # ~10 buổi sáng
+        "water_learn_min_samples": 2,
     }
 
     N_FEAT = 3
@@ -73,6 +79,18 @@ class CtrlXOwn(CtrlXV7):
         self._window_gap = None        # gap lúc mở cửa sổ, để ước lượng phần nguội thêm
         self._cool_rate = np.zeros(n)  # K/giờ nguội thêm từ lúc mở cửa sổ đến lúc gọi sưởi (EMA)
         self.warmup_log: list[dict] = []
+        # exp28: học nhu cầu nước nóng buổi sáng.
+        self._wl = bool(p["water_learn_enabled"])
+        self._wl_safety = float(p["water_learn_safety"])
+        self._wl_margin = float(p["water_learn_margin_K"])
+        self._wl_lambda = float(p["water_learn_forget"])
+        self._wl_min = int(p["water_learn_min_samples"])
+        self._wl_theta = np.array([20.0, 0.0])   # prior: cần ~20 K trên khí cấp (≈ sàn 330 K của CtrlX)
+        self._wl_P = np.eye(2) * 100.0
+        self._wl_samples = 0
+        self._wl_in_window = False
+        self._wl_peak = 0.0
+        self._wl_x = 0.0
         # exp27: sàn thả sâu. Sàn gốc (278 K của CtrlX) chỉ còn là dự phòng khi nhóm chưa học đủ.
         self._deep = bool(p["deep_setback_enabled"])
         self._fallback_floor = float(self.parameters["standby_minimum"])
@@ -102,6 +120,61 @@ class CtrlXOwn(CtrlXV7):
         self._theta[g] = th + k * (y - x @ th)
         self._P[g] = (P - np.outer(k, Px)) / lam
         self._samples[g] += 1
+
+    # ------------------------------------------------------------------ exp28: nước nóng buổi sáng
+    def _water_morning(self, obs) -> bool:
+        since_start = (self._hour(obs) - self.start_hour) % 24.0
+        in_window = (since_start <= self.water_morning_after_hours
+                     or since_start >= 24.0 - self.water_morning_before_hours)
+        return in_window and self._comfort_day(obs, False)
+
+    def _reset_water(self, obs, continuous):
+        """Sàn nước nóng buổi sáng theo nhu cầu đã đo, thay cho 330 K cố định của CtrlX.
+
+        Công suất sưởi lại của một VAV tỉ lệ với  van · sqrt(dp/20) · (T_nước − T_khí_cấp).
+        Mỗi bước trong cửa sổ buổi sáng đo  q = max_zone van · sqrt(dp/20) · (T_nước_đo − T_khí_cấp):
+        đó là chênh nhiệt độ nước "thực sự cần" nếu van và bơm mở hết. Đỉnh q của mỗi buổi sáng được
+        học bằng RLS theo độ lạnh ngoài trời  x = (T_comfort_thấp − T_ngoài)/10  (giống mô hình v6).
+        Buổi sáng sau, sàn = T_khí_cấp + safety · q_dự_đoán + margin, kẹp trong [310, 330] K.
+        Sáng ấm (van gần như không mở, bơm ở mức tối thiểu) thì không còn nạp bình lên 330 K;
+        sáng lạnh (bơm bão hoà, q gần trần) thì sàn tự quay về 330 K như CtrlX.
+        Nếu đặt sàn thấp làm van/bơm phải mở nhiều hơn thì q đo được tăng theo, mô hình tự kéo lại.
+        """
+        if not self._wl:
+            return super()._reset_water(obs, continuous)
+        morning = self._water_morning(obs)
+        if morning and not self._wl_in_window:
+            self._wl_in_window = True
+            self._wl_peak = 0.0
+            self._wl_x = (self.comfort_band[0] - self._outside_mean(obs)) / 10.0
+        elif not morning and self._wl_in_window:
+            self._wl_in_window = False
+            xv = np.array([1.0, self._wl_x])
+            P, th, lam = self._wl_P, self._wl_theta, self._wl_lambda
+            Px = P @ xv
+            k = Px / (lam + xv @ Px)
+            self._wl_theta = th + k * (self._wl_peak - xv @ th)
+            self._wl_P = (P - np.outer(k, Px)) / lam
+            self._wl_samples += 1
+        saved = self.water_floor
+        if morning and self._wl_samples >= self._wl_min:
+            x = (self.comfort_band[0] - self._outside_mean(obs)) / 10.0
+            need = max(float(np.array([1.0, x]) @ self._wl_theta), 0.0)
+            learned = self._supply_ref + self._wl_safety * need + self._wl_margin
+            self.water_floor = float(np.clip(learned, self.water_offpeak_floor or 310.0, saved))
+        try:
+            super()._reset_water(obs, continuous)
+        finally:
+            self.water_floor = saved
+        if morning:
+            valves = np.clip(self._native_value("reheat_valve_percentage_command",
+                                                continuous[self.valve_indices], 0.0, 1.0), 0.0, 1.0)
+            dp = float(np.clip(self._native_value("differential_pressure_setpoint",
+                                                  continuous[self.pressure_indices[-1]], 0.0, 20.0), 0.0, 20.0))
+            water = self._temperature(obs, self.water_sensor, "supply_water_temperature_sensor", 340.0)
+            supply = np.asarray(self.history[-1]["supply"], dtype=float) if self.history else np.full(self.n_zones, 290.0)
+            q = valves * np.sqrt(dp / 20.0) * np.maximum(water - supply, 0.0)
+            self._wl_peak = max(self._wl_peak, float(q.max()) if q.size else 0.0)
 
     # ------------------------------------------------------------------ exp27: sàn còn kịp làm ấm
     def _hours_to_next_comfort(self, obs) -> float:
