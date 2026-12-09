@@ -63,10 +63,13 @@ HBD_MODULES = [
                  "từng zone học online, chọn điểm vận hành AHU rẻ nhất, nhả zone trống theo bước nhiệt 70 W/người."),
     ("regime", "RegimeHBD / TunedPolicy (notebook công khai alifeofavibecoder): hai bộ hằng số ấm / lạnh "
                "tinh chỉnh bằng CMA-ES, chuyển ở −16 °C."),
+    ("own_hbd", "HBDOwn (nhóm tự viết): cơ chế R — sàn \"còn kịp làm ấm\" sau quãng trống dài, "
+                "tốc độ làm ấm học từ các buổi sáng đo được; mỗi cơ chế một cờ, tắt cờ = nền."),
 ]
 HBD_VERSIONS = {
     "hbd": ("dispatch", "HeatBalanceDispatchPolicy"),
     "hbd_regime": ("regime", "TunedPolicy"),
+    "hbd_own": ("own_hbd", "HBDOwn"),
 }
 
 SETUP = '''\
@@ -215,6 +218,9 @@ DESCRIPTION = {
            "(notebook Kaggle công khai *SmartBuildingbynmindui*), không dùng nền Wu/CtrlX.",
     "hbd_regime": "Heat-Balance Dispatch với hai bộ hằng số theo thời tiết, tinh chỉnh bằng CMA-ES "
                   "(notebook Kaggle công khai *alifeofavibecoder*).",
+    "hbd_own": "Nền tham khảo thứ hai (Heat-Balance Dispatch, notebook công khai nmindui + alifeofavibecoder) "
+               "+ cơ chế của nhóm trong `own_hbd.py`: sàn còn-kịp-làm-ấm sau quãng trống dài, tốc độ làm ấm "
+               "học online từ các buổi sáng (chuyển ý tưởng exp27 của nhóm sang nền mới).",
     "v6": "Cải tiến riêng của nhóm trên CtrlX v7: mỗi nhóm AHU học bằng RLS thời gian làm ấm buổi sáng "
           "(theo chênh nhiệt độ và nhiệt độ ngoài trời) để thay cổng khởi động muộn cố định 6 K của CtrlX.",
 }
