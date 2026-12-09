@@ -55,6 +55,11 @@ class CtrlXOwn(CtrlXV7):
         "water_learn_margin_K": 2.0,
         "water_learn_forget": 0.9,  # ~10 buổi sáng
         "water_learn_min_samples": 2,
+        # --- exp30: giờ bắt đầu sưởi sáng cho TỪNG zone, dự báo từ tốc độ nguội và tốc độ ấm đo được ---
+        "zone_start_enabled": False,
+        "zone_start_safety": 1.5,   # nhân thời gian làm ấm dự đoán
+        "zone_start_buffer_h": 0.25,
+        "zone_rate_prior_Kph": 4.0, # tốc độ ấm khi được gọi sưởi, trước khi đo được
     }
 
     N_FEAT = 3
@@ -79,6 +84,15 @@ class CtrlXOwn(CtrlXV7):
         self._window_gap = None        # gap lúc mở cửa sổ, để ước lượng phần nguội thêm
         self._cool_rate = np.zeros(n)  # K/giờ nguội thêm từ lúc mở cửa sổ đến lúc gọi sưởi (EMA)
         self.warmup_log: list[dict] = []
+        # exp30: giờ bắt đầu sưởi từng zone.
+        self._zs = bool(p["zone_start_enabled"])
+        self._zs_safety = float(p["zone_start_safety"])
+        self._zs_buffer = float(p["zone_start_buffer_h"])
+        self._zs_rate = np.full(self.n_zones, float(p["zone_rate_prior_Kph"]))   # K/giờ khi được gọi
+        self._zs_drift = np.zeros(self.n_zones)                                 # K/bước khi thả trôi
+        self._zs_prev_t = None
+        self._zs_prev_low = None
+        self._zs_hold_steps = 0
         # exp28: học nhu cầu nước nóng buổi sáng.
         self._wl = bool(p["water_learn_enabled"])
         self._wl_safety = float(p["water_learn_safety"])
@@ -220,7 +234,7 @@ class CtrlXOwn(CtrlXV7):
             floor[group] = max(self._deep_floor, min(self.comfort_band[0] - gap_max, cap, self.comfort_band[0]))
         return floor
 
-    def _band(self, obs, temperature):
+    def _band_exp27(self, obs, temperature):
         low, high, now = super()._band(obs, temperature)
         if self._deep and not now:
             floor = self._recoverable_floor(obs, temperature)
@@ -228,6 +242,58 @@ class CtrlXOwn(CtrlXV7):
             floor = np.minimum(floor, temperature + np.maximum((floor - temperature) / recovery, 0.0))
             low = np.maximum(low, floor)
             self._last_low = low.copy()
+        return low, high, now
+
+    # ------------------------------------------------------------------ exp30: sưởi sáng từng zone
+    def _zone_start_learn(self, temperature):
+        """Đo hai tốc độ cho mỗi zone từ chính chuỗi nhiệt độ quan sát được.
+
+        - Tốc độ trôi tự do (K/bước): các bước zone KHÔNG bị gọi sưởi (cận dưới thấp hơn nhiệt độ).
+        - Tốc độ ấm khi được gọi (K/giờ): các bước zone bị gọi sưởi rõ (cận dưới cao hơn ≥ 0,3 K).
+        """
+        if self._zs_prev_t is not None and self._zs_prev_low is not None:
+            d = temperature - self._zs_prev_t
+            called = self._zs_prev_low > self._zs_prev_t + 0.3
+            free = self._zs_prev_low < self._zs_prev_t - 0.3
+            self._zs_drift = np.where(free, 0.9 * self._zs_drift + 0.1 * d, self._zs_drift)
+            rate = np.clip(d * 12.0, 0.3, 20.0)
+            self._zs_rate = np.where(called, 0.8 * self._zs_rate + 0.2 * rate, self._zs_rate)
+        self._zs_prev_t = temperature.copy()
+
+    def _zone_start(self, obs, low, temperature):
+        """Trong các nhóm v6 đã cho khởi động muộn, quyết định riêng cho từng zone.
+
+        Nhiệt độ zone lúc bắt đầu comfort nếu không sưởi:  T_6h = T + trôi · số_bước_còn_lại.
+        - T_6h ≥ cận dưới comfort (+ biên): zone tự đủ ấm, giữ band ban đêm (không gọi sưởi).
+        - Ngược lại: thiếu g = cận − T_6h kelvin; thời gian cần = g / tốc_độ_ấm. Zone chỉ bị gọi
+          (cận dưới = mức comfort đầy đủ) khi thời gian còn lại ≤ safety · thời_gian_cần + buffer.
+        CtrlX gốc nâng cả nhóm theo ramp 1 giờ cuối + giữ cận đầy đủ 30 phút trước giờ làm.
+        """
+        if self._late_start is None or not np.any(self._late_start):
+            return low
+        remaining = (self.start_hour - self._hour(obs)) % 24.0
+        steps = remaining * 12.0
+        full = self.comfort_band[0] + float(self.parameters["comfort_margin"]) * self._size_w_margin
+        t_start = temperature + np.minimum(self._zs_drift, 0.0) * steps
+        gap = full - t_start
+        need_h = np.maximum(gap, 0.0) / np.maximum(self._zs_rate, 0.3)
+        call = (gap > 0.0) & (remaining <= self._zs_safety * need_h + self._zs_buffer)
+        recovery = max(1.0, float(self.parameters["recovery_steps"]))
+        target = np.minimum(full, temperature + np.maximum((full - temperature) / recovery, 0.0))
+        base = self._night_lift(obs, self._standby_band(temperature)[0], temperature)
+        mine = np.where(call, np.maximum(base, target), base)
+        self._zs_hold_steps += int(np.sum(self._late_start & ~call))
+        return np.where(self._late_start, mine, low)
+
+    def _band(self, obs, temperature):
+        low, high, now = self._band_exp27(obs, temperature)
+        if self._zs:
+            if not now:
+                remaining = (self.start_hour - self._hour(obs)) % 24.0
+                if remaining <= self.late_start_window_hours and self._comfort_day(obs, False):
+                    low = self._zone_start(obs, low, temperature)
+                    self._last_low = low.copy()
+            self._zs_prev_low = low.copy()
         return low, high, now
 
     # ------------------------------------------------------------------ quyết định
@@ -257,6 +323,8 @@ class CtrlXOwn(CtrlXV7):
 
     # ------------------------------------------------------------------ đo và học
     def get_action(self, obs):
+        if self._zs:
+            self._zone_start_learn(self._zone_temperatures(np.asarray(obs, dtype=float).reshape(-1)))
         action = super().get_action(obs)
         o = np.asarray(obs, dtype=float).reshape(-1)
         soon = bool(o[self.comfort_soon_index] > 0.5) if self.comfort_soon_index is not None else False
