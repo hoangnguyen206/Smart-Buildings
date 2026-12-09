@@ -27,7 +27,9 @@ import os
 
 import numpy as np
 
-from .regime import TunedPolicy
+import copy
+
+from .regime import REGIME_PARAMS, RegimeHBD, TunedPolicy
 
 
 class HBDOwn(TunedPolicy):
@@ -42,11 +44,15 @@ class HBDOwn(TunedPolicy):
         "floor_min_K": 262.0,
         "long_setback_h": 24.0,
         "recover_use_prior": False,      # True: dùng tốc độ tiên nghiệm trước buổi sáng đo đầu tiên
+        "regime_override": {},           # thí nghiệm: ghi đè hằng số của cả hai bộ (mild/cold) của nền
     }
 
     def __init__(self, building_meta_data, action_spec=None):
         self.own = {**self.OWN, **json.loads(os.environ.get("HBD_OWN_PARAMS") or "{}")}
-        super().__init__(building_meta_data, action_spec)
+        params = copy.deepcopy(REGIME_PARAMS)
+        for regime in ("mild", "cold"):
+            params[regime].update(self.own["regime_override"])
+        RegimeHBD.__init__(self, building_meta_data, action_spec, params)
         self._own_reset()
 
     def reset(self):
