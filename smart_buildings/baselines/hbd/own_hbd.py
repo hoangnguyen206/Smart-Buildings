@@ -46,7 +46,8 @@ class HBDOwn(TunedPolicy):
         "recover_use_prior": False,      # True: dùng tốc độ tiên nghiệm trước buổi sáng đo đầu tiên
         "recover_prior_gate_c": None,
         "recover_beyond_lead": False,
-        "recover_min_lead_scale": 0.0,   # R3: chỉ bật khi HBD đã tự học lead dài (≥ ngưỡng) = sưởi bị giới hạn công suất    # R2: chỉ đặt sàn khi còn xa hơn tầm làm ấm tối đa của HBD (LEAD_MAX)    # chỉ dùng tiên nghiệm khi nhiệt độ ngoài (EMA 24 h) < ngưỡng (°C)
+        "recover_min_lead_scale": 0.0,
+        "recover_cold_only": False,      # R4: chỉ bật khi nền đang ở chế độ "cold" (EMA nhiệt độ ngoài < −16 °C)   # R3: chỉ bật khi HBD đã tự học lead dài (≥ ngưỡng) = sưởi bị giới hạn công suất    # R2: chỉ đặt sàn khi còn xa hơn tầm làm ấm tối đa của HBD (LEAD_MAX)    # chỉ dùng tiên nghiệm khi nhiệt độ ngoài (EMA 24 h) < ngưỡng (°C)
         # --- cơ chế L: giờ bắt đầu sưởi buổi sáng theo mô hình RLS của v6, từng nhóm AHU ---
         "lead_rls_enabled": False,
         "lead_forget": 0.97,
@@ -197,6 +198,8 @@ class HBDOwn(TunedPolicy):
         self._measure(estimate, low, now, engaged, hour, day)
         # Chưa đo được buổi sáng làm ấm thật nào (khí hậu ôn hoà): giữ nguyên HBD.
         if not self.own["recover_floor_enabled"] or now or (self._rate_n == 0 and not self._prior_ok()):
+            return low, high, now, engaged
+        if self.own["recover_cold_only"] and getattr(self, "regime", "mild") != "cold":
             return low, high, now, engaged
         if self.lead_scale < float(self.own["recover_min_lead_scale"]):
             return low, high, now, engaged
