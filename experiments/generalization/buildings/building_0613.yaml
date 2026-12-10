@@ -1,0 +1,25 @@
+name: building_0613
+seed: 613
+floor_plan:
+  width: 380
+  height: 201
+  num_floors: 2
+  min_room_size: 33
+  max_room_size: 47
+  building_shape: composite
+  shape_ratio: 0.3957603613727759
+  composite_coverage: 0.7440299465560686
+  composite_style: architectural
+ahu:
+  num_ahus: 3
+simulation:
+  start_timestamp: 2023-07-10 06:00
+  num_days_in_episode: 30
+  occupants_per_zone: 1
+materials:
+  exterior_cv_conductivity: 0.2109
+  exterior_cv_density: 575.42
+  interior_mass_cv_density: 11.0804
+  interior_wall_cv_conductivity: 0.5629
+  interior_wall_cv_density: 351.2711
+  exterior_cv_heat_capacity: 913.5016

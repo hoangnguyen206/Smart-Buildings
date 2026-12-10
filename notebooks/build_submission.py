@@ -81,7 +81,7 @@ VIET_DATA = ["policies/ext/cpu_b/policy.py", "policies/ext/cpu_b/round2/__init__
              "results/occupancy/gate/gate_all.json", "submission_kwargs.json", "LICENSE", "NOTICE", "SOURCE_COMMIT"]
 
 LOAD_SELECT = '''\
-# Nạp policy exp33: team_pkg.climate_select.ClimateSelect (chọn HBD hoặc Viet theo nhiệt độ ngoài trời bước đầu)
+# Nạp policy exp33/exp35: team_pkg.climate_select.ClimateSelect (chọn HBD hoặc Viet theo khí hậu; exp35 bật thêm D + G)
 import sys
 if "." not in sys.path:
     sys.path.insert(0, ".")
@@ -251,7 +251,10 @@ DESCRIPTION = {
     "climate_select": "exp33: bộ chọn nền theo khí hậu của nhóm. Bước đầu đọc nhiệt độ ngoài trời; dưới cận dưới "
                       "comfort − 4 K (≈ 17 °C) dùng Heat-Balance Dispatch (notebook công khai nmindui + "
                       "alifeofavibecoder, mạnh ở kịch bản cần sưởi), còn lại dùng *Read Between the Lines* "
-                      "(Viet1004, Apache-2.0, trên cpu_b của Daniel Wu; mạnh ở khí hậu nóng). Hai nền giữ nguyên.",
+                      "(Viet1004, Apache-2.0, trên cpu_b của Daniel Wu; mạnh ở khí hậu nóng). Hai nền giữ nguyên. "
+                      "exp35 bật thêm 2 cơ chế nhóm tự viết: D chọn lại nền mỗi nửa đêm theo nhiệt độ ngoài trời "
+                      "trung bình 48 h (cho các khung thời tiết đổi mùa giữa episode), G chuyển hẳn sang HBD nếu Viet "
+                      "làm lệch nhiệt quá 0,5 K trong giờ có người (Viet hỏng ở toà tự sinh 0610).",
     "v6": "Cải tiến riêng của nhóm trên CtrlX v7: mỗi nhóm AHU học bằng RLS thời gian làm ấm buổi sáng "
           "(theo chênh nhiệt độ và nhiệt độ ngoài trời) để thay cổng khởi động muộn cố định 6 K của CtrlX.",
 }
@@ -323,7 +326,9 @@ Chạy: Add Input cuộc thi, Internet OFF, rồi Save Version → Save & Run Al
         for name in VIET_PY:
             src = (viet / "policies" / f"{name}.py").read_text(encoding="utf-8")
             cells.append(_cell("code", f"%%writefile team_pkg/viet_rbl/policies/{name}.py\n" + src))
-        cells.append(_cell("markdown", "### `climate_select.py` (nhóm tự viết)\nChọn nền theo nhiệt độ ngoài trời ở bước đầu."))
+        cells.append(_cell("markdown", "### `climate_select.py` (nhóm tự viết)\nChọn nền theo nhiệt độ ngoài trời ở bước đầu (exp33). "
+                         "Cờ exp35: `daily_reselect` (D, mỗi nửa đêm chọn lại nền theo nhiệt độ trung bình 48 h) và "
+                         "`comfort_guard` (G, Viet làm lệch nhiệt quá 0,5 K trong giờ có người thì chuyển hẳn sang HBD)."))
         cells.append(_cell("code", "%%writefile team_pkg/climate_select.py\n" + module_source("climate_select")))
         cells.append(_cell("code", LOAD_SELECT % {"version": version, "flags": flags}))
         cells.append(_cell("code", SERVE.replace("TeamPolicy(building_meta_data", "PolicyImpl(building_meta_data")))
