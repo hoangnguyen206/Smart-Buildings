@@ -57,6 +57,10 @@ class ZoneTwin:
         "setback_warm": 10.0,      # K trên cận trên khi nhà trống
         "lam": 0.998,              # hệ số quên RLS
         "warm_rate": 8.0,          # K/h, tốc độ làm ấm buổi sáng ban đầu (tự chỉnh từng vùng)
+        # cơ chế M2 (exp38): khởi động sáng sớm hơn sau nghỉ dài khi nhà lạnh sâu (xem _decide)
+        "warm_gap_G": 15.0,        # K, độ cong (0 = tắt, đường dốc tuyến tính như exp36/37)
+        "warm_gap_g0": 8.0,        # K, chỉ cong khi khoảng thiếu vượt mức này
+        "warm_gap_long_only": True,  # chỉ áp sau > 24 h không có người
         "cool_rate": 3.0,          # K/h, tốc độ làm mát buổi sáng ban đầu
         "check_after_h": 0.0,      # kiểm tra độ trễ buổi sáng ngay khi mở cửa (bước đầu có người)
         "late_K": 0.2,             # vùng lệch quá ngần này lúc kiểm tra thì coi là trễ
@@ -84,16 +88,17 @@ class ZoneTwin:
         "depart_release": True,
         "depart_thr": 0.5,         # ngưỡng |sai số| / (b·70 W) để nhận một lần rời
         "arrive_track": 1,         # 0 tắt; 1 = chỉ gán người rời cho vùng đã ghi nhận có người đến; 2 = thêm nhả khi số rời = số đến
-        "depart_kmax": 2,          # chỉ gán khi số người rời cùng bước <= ngần này (toà lớn, nhiều người rời -> dễ lẫn)
-        "depart_warm_msig": None,  # như depart_msig / depart_kmax nhưng dùng khi ngoài trời nóng hơn dải tiện nghi
-        "depart_warm_kmax": None,  # (None = giống bộ lọc thường)
+        "depart_kmax": 99,         # chỉ gán khi số người rời cùng bước <= ngần này (exp37: 2; exp38: không giới hạn nhờ S2)
+        "depart_warm_msig": 1.0,   # như depart_msig / depart_kmax nhưng dùng khi ngoài trời nóng hơn dải tiện nghi (exp38)
+        "depart_warm_kmax": 99,    # (None = giống bộ lọc thường; nhả nhầm khi làm mát rẻ hơn nhiều so với khi sưởi)
         "depart_zmax": 1.6,        # dấu vết lớn hơn ngần này lần một người thì không phải người (nhiễu khác)
-        "depart_amb": 1.5,         # ứng viên thứ k phải rõ hơn ứng viên thứ k+1 ngần này lần, không thì bỏ qua (an toàn)
-        "depart_msig": 2.0,
+        "depart_amb": 2.0,         # S2: vùng yếu nhất được chọn phải rõ hơn ngần này lần vùng mạnh nhất không được chọn
+        "depart_msig": 1.5,        # dấu vết phải vượt ngần này lần độ nhiễu dự báo riêng của vùng (exp37: 2,0)
+        "depart_amb_check": True,  # cơ chế S2 (exp38): kiểm tra độ mơ hồ so với MỌI vùng còn lại (dùng depart_amb)
         # cơ chế N: ghép vùng kề nhau (đọc từ zone_map) vào bản sao: thêm số hạng g·(T trung bình vùng kề − y).
         # Khi một vùng bị nhả và nguội/ấm đi, vùng bên cạnh không còn "bất ngờ" (bản sao biết nó đang mất nhiệt sang).
         "nbr_couple": False,
-        "press_grid": False,       # cơ chế P: lưới áp suất quạt (xem _dispatch)        # dấu vết phải vượt ngần này lần độ nhiễu dự báo riêng của vùng (sưởi mạnh -> nhiễu lớn)
+        "press_grid": False,       # cơ chế P: lưới áp suất quạt (xem _dispatch)
         "depart_llr": 0.0,         # >0: gán theo log tỉ số hợp lý N(e;-s,σ)/N(e;0,σ), cần > ngưỡng này và cách ứng viên kế >= gap
         "depart_llr_gap": 1.0,
         "release_drop_K": 25.0,    # vùng đã trống: cận dưới = comfort_lo - ngần này (giữ sàn để vùng bên cạnh không bị kéo lạnh)
@@ -318,6 +323,7 @@ class ZoneTwin:
         self.empty_steps = 0
         self.day_idle = False
         self.last_action = None
+        self.last_occ_k = 0             # bước gần nhất có người (cơ chế M2)
         self.heat_recent = 10 ** 6
         self.stats = {"late_days": 0, "ok_days": 0, "idle_steps": 0, "rls_updates": 0,
                       "departs": 0, "departs_seen": 0, "arrives": 0, "arrives_seen": 0, "released_zone_steps": 0}
@@ -457,6 +463,14 @@ class ZoneTwin:
                         pick = cand[:0]          # nhiều người rời: một vùng đứng đầu trượt bộ lọc -> sự kiện mơ hồ, bỏ qua
                     if k > kmax:
                         pick = cand[:0]          # nhiều người rời cùng lúc: dễ lẫn vùng nhiễu -> bỏ qua (an toàn)
+                    if p["depart_amb_check"] and len(pick):
+                        # cơ chế S2: vùng yếu nhất được chọn phải nổi bật hơn hẳn (amb lần) vùng mạnh nhất KHÔNG được chọn
+                        # (xét mọi vùng). Sự kiện mơ hồ thì bỏ qua -> cho phép gán cả khi nhiều người rời cùng bước.
+                        rest = np.ones(self.nz, dtype=bool)
+                        rest[cand[:k]] = False
+                        worst = float(np.min(sigz[rest])) if np.any(rest) else 0.0
+                        if not sigz[pick[-1]] < float(p["depart_amb"]) * min(worst, 0.0):
+                            pick = cand[:0]
                 self.dep[pick] += 1.0
                 self.stats["departs_seen"] += k
                 self.stats["departs"] += len(pick)
@@ -538,6 +552,8 @@ class ZoneTwin:
             self.empty_steps = 0
             self.day_idle = False
         occupied = now and not self.day_idle
+        if occupied:
+            self.last_occ_k = self.k
         # 10 phút cuối giờ làm việc: hành động lúc này chỉ còn ảnh hưởng tới giờ trống -> thả dải
         if occupied and day is not None and 0.0 <= self.day_end - hour < 2.0 / 12.0 - 1e-6:
             occupied = False
@@ -584,7 +600,17 @@ class ZoneTwin:
             # hơn, tức là bắt đầu sớm hơn). Bản sao số lo phần điều phối từng bước để bám đường dốc rẻ nhất.
             # hành động bây giờ quyết định nhiệt độ 2 bước sau (cảm biến trễ 1 bước) -> dốc phải tới đích sớm 10 phút
             lead = np.maximum(wait - float(p["start_buffer_h"]) - 2.0 / 12.0, 0.0)
-            ramp_lo = lo_c - self.rate_h * lead
+            rate = self.rate_h
+            if float(p["warm_gap_G"]) > 0.0 and ((self.k - self.last_occ_k) / 12.0 > 24.0 or not p["warm_gap_long_only"]):
+                # cơ chế M2 (exp38): sau một kỳ nghỉ dài ở nơi rất lạnh (sáng thứ Hai), khối tường cũng lạnh nên vùng ấm
+                # lên chậm hơn hẳn so với sáng thường ngày -> thời gian cần tăng hơn tuyến tính khi khoảng thiếu vượt g0:
+                # t = gap/rate·(1 + (gap − g0)/G). Đảo lại để được khoảng thiếu cho phép khi còn `lead` giờ.
+                Gk, g0 = float(p["warm_gap_G"]), float(p["warm_gap_g0"])
+                lin = rate * lead
+                curved = (-(Gk - g0) + np.sqrt((Gk - g0) ** 2 + 4.0 * Gk * lin)) / 2.0
+                ramp_lo = lo_c - np.where(lin <= g0, lin, curved)
+            else:
+                ramp_lo = lo_c - rate * lead
             ramp_hi = hi_c + self.rate_c * lead
             lo = np.maximum(lo, ramp_lo)
             hi = np.minimum(hi, ramp_hi)
