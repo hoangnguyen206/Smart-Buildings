@@ -196,6 +196,10 @@ if "." not in sys.path:
     sys.path.insert(0, ".")
 for name in [m for m in sys.modules if m.startswith("team_pkg")]:
     del sys.modules[name]
+if %(flags)r:
+    os.environ["HBD_OWN_PARAMS"] = %(flags)r   # ablation: ghi đè cờ của own_hbd (JSON)
+else:
+    os.environ.pop("HBD_OWN_PARAMS", None)
 from team_pkg.hbd.%(module)s import %(cls)s as PolicyImpl
 print("Phien ban %(version)s:", PolicyImpl.__name__)
 '''
@@ -267,7 +271,7 @@ Chạy: Add Input cuộc thi, Internet OFF, rồi Save Version → Save & Run Al
             src = (BASELINES / "hbd" / f"{name}.py").read_text(encoding="utf-8")
             cells.append(_cell("markdown", f"### `hbd/{name}.py`\n{desc}"))
             cells.append(_cell("code", f"%%writefile team_pkg/hbd/{name}.py\n" + src))
-        cells.append(_cell("code", LOAD_HBD % {"version": version, "module": module, "cls": cls}))
+        cells.append(_cell("code", LOAD_HBD % {"version": version, "module": module, "cls": cls, "flags": flags}))
         cells.append(_cell("code", SERVE.replace("TeamPolicy(building_meta_data", "PolicyImpl(building_meta_data")))
     else:
         for name, desc in MODULES:
