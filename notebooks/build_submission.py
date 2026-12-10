@@ -96,7 +96,7 @@ print("Phien ban %(version)s:", PolicyImpl.__name__)
 '''
 
 LOAD_TWIN = '''\
-# Nạp policy exp36: team_pkg.own_twin.twin.ZoneTwin (nhóm tự viết toàn bộ, không dùng nền tham khảo)
+# Nạp policy exp36/exp37: team_pkg.own_twin.twin.ZoneTwin (nhóm tự viết toàn bộ, không dùng nền tham khảo)
 import sys
 if "." not in sys.path:
     sys.path.insert(0, ".")
@@ -276,7 +276,11 @@ DESCRIPTION = {
                 "bước) và chọn điểm vận hành rẻ nhất cho từng AHU (nhiệt độ gió cấp, tỉ lệ hồi gió, áp suất, van gió "
                 "và van sưởi lại từng vùng) theo đúng trọng số của hàm thưởng. Buổi sáng mỗi vùng đi theo một đường "
                 "dốc nhiệt kết thúc lúc mở cửa, tốc độ dốc tự chỉnh theo độ trễ đo được; ngày nghỉ phát hiện từ cảm "
-                "biến số người.",
+                "biến số người. exp37 bật thêm 3 cơ chế: Q (nhiệt nội bộ đèn/thiết bị theo giờ comfort + 70 W mỗi "
+                "người đưa vào bản sao như một nguồn nhiệt, hết cú bật nhiệt lúc mở cửa), S (theo dõi người đến/rời "
+                "từng vùng từ dấu vết 70 W trong sai số dự báo một bước của bản sao, nhả vùng đã đi hết người vào buổi "
+                "chiều) và W (cuối tuần để nhà nguội hẳn thay vì sưởi giữ sàn 269 K). Tắt từng cơ chế bằng --flags, "
+                "ví dụ {\"depart_release\": false}.",
     "v6": "Cải tiến riêng của nhóm trên CtrlX v7: mỗi nhóm AHU học bằng RLS thời gian làm ấm buổi sáng "
           "(theo chênh nhiệt độ và nhiệt độ ngoài trời) để thay cổng khởi động muộn cố định 6 K của CtrlX.",
 }

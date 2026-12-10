@@ -52,13 +52,18 @@ class ZoneTwin:
     # ---- tham số (đặt từ vật lý, có thể ghi đè) ----
     P = {
         "margin": 0.05,            # K, đệm trong dải tiện nghi khi có người
-        "setback_cold": 25.0,      # K dưới cận dưới khi nhà trống (gần như không giữ sàn: giờ trống không tính tiện nghi)
+        "setback_cold": 45.0,      # K dưới cận dưới khi nhà trống. Cơ chế W (exp37): 25 -> 45, cuối tuần để nhà nguội hẳn
+                                   # (sàn 269 K vẫn phải sưởi giữ ở fairbanks; để trôi tự do rồi làm ấm sáng thứ Hai rẻ hơn)
         "setback_warm": 10.0,      # K trên cận trên khi nhà trống
         "lam": 0.998,              # hệ số quên RLS
         "warm_rate": 8.0,          # K/h, tốc độ làm ấm buổi sáng ban đầu (tự chỉnh từng vùng)
         "cool_rate": 3.0,          # K/h, tốc độ làm mát buổi sáng ban đầu
         "check_after_h": 0.0,      # kiểm tra độ trễ buổi sáng ngay khi mở cửa (bước đầu có người)
         "late_K": 0.2,             # vùng lệch quá ngần này lúc kiểm tra thì coi là trễ
+        "dist_gain": 0.0,          # hệ số bộ quan sát nhiễu nhanh (0 = tắt)
+        "coast_enabled": False,    # cơ chế C: thả vùng trước giờ đóng cửa nếu tự giữ được dải
+        "coast_h": 2.0,
+        "coast_tol": 0.0,
         "sigma_pad": 0.0,          # đệm = sigma_pad × độ lệch chuẩn sai số dự báo
         "start_buffer_h": 0.0,
         "empty_confirm_steps": 8,  # 40 phút không có người trong giờ làm việc -> coi là trống
@@ -67,9 +72,37 @@ class ZoneTwin:
         "setback_weight": 0.5,     # trọng số giữ dải khi nhà trống (so với tiện nghi)
         "persist_steps": 12.0,     # một độ lệch nhiệt được tính như kéo dài ngần này bước nếu không sửa
         "holiday_detect": True,
+        # cơ chế Q: nhiệt nội bộ biết trước (đèn/thiết bị theo giờ comfort + 70 W mỗi người) đưa vào bản sao như một
+        # nguồn nhiệt cùng đường với HVAC (tác dụng tức thời b, khối nhiệt trả lại c) -> đón trước cú tăng tải lúc mở cửa
+        "gain_ff": True,
+        "gain_w_m2": 10.0,         # W/m2 khi ở chế độ comfort
+        "gain_standby": 0.2,       # phần còn lại ngoài giờ comfort
+        "person_w": 70.0,          # W nhiệt hiện mỗi người
+        # cơ chế S: theo dõi người rời từng vùng. Khi tổng số người giảm k, bước sau tìm k vùng có sai số dự báo
+        # một bước âm cỡ "mất 70 W" (bản sao biết b từng vùng nên biết dấu vết này lớn bao nhiêu); vùng đã đi hết
+        # người (số lần rời >= sức chứa) thì nhả dải như giờ trống: không ai bị tính tiện nghi ở đó nữa.
+        "depart_release": True,
+        "depart_thr": 0.5,         # ngưỡng |sai số| / (b·70 W) để nhận một lần rời
+        "arrive_track": 1,         # 0 tắt; 1 = chỉ gán người rời cho vùng đã ghi nhận có người đến; 2 = thêm nhả khi số rời = số đến
+        "depart_kmax": 2,          # chỉ gán khi số người rời cùng bước <= ngần này (toà lớn, nhiều người rời -> dễ lẫn)
+        "depart_warm_msig": None,  # như depart_msig / depart_kmax nhưng dùng khi ngoài trời nóng hơn dải tiện nghi
+        "depart_warm_kmax": None,  # (None = giống bộ lọc thường)
+        "depart_zmax": 1.6,        # dấu vết lớn hơn ngần này lần một người thì không phải người (nhiễu khác)
+        "depart_amb": 1.5,         # ứng viên thứ k phải rõ hơn ứng viên thứ k+1 ngần này lần, không thì bỏ qua (an toàn)
+        "depart_msig": 2.0,
+        # cơ chế N: ghép vùng kề nhau (đọc từ zone_map) vào bản sao: thêm số hạng g·(T trung bình vùng kề − y).
+        # Khi một vùng bị nhả và nguội/ấm đi, vùng bên cạnh không còn "bất ngờ" (bản sao biết nó đang mất nhiệt sang).
+        "nbr_couple": False,
+        "press_grid": False,       # cơ chế P: lưới áp suất quạt (xem _dispatch)        # dấu vết phải vượt ngần này lần độ nhiễu dự báo riêng của vùng (sưởi mạnh -> nhiễu lớn)
+        "depart_llr": 0.0,         # >0: gán theo log tỉ số hợp lý N(e;-s,σ)/N(e;0,σ), cần > ngưỡng này và cách ứng viên kế >= gap
+        "depart_llr_gap": 1.0,
+        "release_drop_K": 25.0,    # vùng đã trống: cận dưới = comfort_lo - ngần này (giữ sàn để vùng bên cạnh không bị kéo lạnh)
+        "release_rise_K": 10.0,    # vùng đã trống: cận trên = comfort_hi + ngần này
+        "depart_from_h": 12.5,     # chỉ ghi nhận người rời sau giờ này (người đến chỉ trước giờ này)
     }
     SETPOINTS = np.array([285.0, 287.0, 289.0, 291.0, 293.0, 295.0, 298.0, 305.0])
     RECIRCS = np.array([0.0, 0.35, 0.70])
+    PRESS_GRID = np.array([200.0, 260.0, 340.0, 450.0, 600.0, 800.0, 1100.0, 1500.0])
 
     def __init__(self, building_meta_data, action_spec=None):
         self.p = {**self.P, **json.loads(os.environ.get("ZONE_TWIN_PARAMS") or "{}")}
@@ -108,7 +141,10 @@ class ZoneTwin:
         self.comfort = tuple(float(v) for v in meta["comfort_temp_window"])
         self.day_start = float(meta.get("morning_start_hour", 6))
         self.day_end = float(meta.get("evening_start_hour", 19))
+        self._lab = None
         self.area = self._areas(meta.get("zone_map"))
+        self.nbr = self._neighbors()
+        self.q_full = float(self.p["gain_w_m2"]) * self.area / 1000.0      # kW nhiệt nội bộ mỗi vùng (giờ comfort)
         # trọng số chi phí theo hàm thưởng (đo trên hàm thưởng: mẫu số chuẩn hoá tỉ lệ với số AHU)
         n_ahu = max(1, self.na)
         self.w_gas = 1.142e-6 / n_ahu          # chi phí mỗi bước cho 1 W gas
@@ -162,9 +198,44 @@ class ZoneTwin:
                 k = int(m.group(1)) - 1 if m else i
                 if 0 <= k < len(sizes):
                     out[i] = max(4.0, 0.04 * sizes[k])
+            self._lab = lab
             return out
         except Exception:
             return default
+
+    def _neighbors(self):
+        """Ma trận vùng kề (chuẩn hoá theo hàng) từ ảnh nhãn zone_map: hai vùng kề nhau nếu ô của chúng cách nhau
+        qua một bức tường mỏng (dịch 1..4 ô theo hàng/cột gặp nhãn khác). Trọng số = độ dài tường chung."""
+        W = np.zeros((self.nz, self.nz))
+        lab = self._lab
+        if lab is None:
+            return W
+        try:
+            nl = int(lab.max())
+            pairs = np.zeros((nl + 1, nl + 1))
+            for d in range(1, 5):
+                for a, b in ((lab[:-d, :], lab[d:, :]), (lab[:, :-d], lab[:, d:])):
+                    m = (a > 0) & (b > 0) & (a != b)
+                    np.add.at(pairs, (a[m], b[m]), 1.0)
+            pairs = pairs + pairs.T
+            num = []
+            for i, z in enumerate(self.zones):
+                mm = re.search(r"(\d+)$", z)
+                num.append(int(mm.group(1)) if mm else i + 1)
+            num = np.clip(np.array(num), 0, nl)
+            W = pairs[np.ix_(num, num)]
+            np.fill_diagonal(W, 0.0)
+            rs = W.sum(axis=1, keepdims=True)
+            return np.where(rs > 0, W / np.maximum(rs, 1e-9), 0.0)
+        except Exception:
+            return np.zeros((self.nz, self.nz))
+
+    def _nb(self, y):
+        """Chênh nhiệt độ trung bình các vùng kề so với chính vùng (0 nếu tắt cơ chế N)."""
+        if not self.p["nbr_couple"]:
+            return np.zeros(self.nz)
+        has = self.nbr.sum(axis=1) > 0
+        return np.where(has, self.nbr @ y - y, 0.0)
 
     def _kelvin(self, value, key, default):
         value = float(value)
@@ -230,16 +301,17 @@ class ZoneTwin:
         #   y+ - y = a·(y - y-) + b·h(y+) + c·h-(y) + d·(Tout - y) + e·occ + f
         #   h = (g·(Ts - y_sau) + coil)/1000  (kW, tính tại nhiệt độ sau bước -> ổn định khi gió lớn)
         # a: quán tính (khối nhiệt), b: tác dụng tức thời của HVAC, c<0: khối nhiệt "trả lại" ở bước sau.
-        self.theta = np.zeros((n, 6))
+        self.theta = np.zeros((n, 7))
         self.theta[:, 0] = 0.45
         self.theta[:, 1] = 0.55 * th_h
         self.theta[:, 2] = -0.50 * th_h
         self.theta[:, 3] = 3e-4
-        self.Pm = np.zeros((n, 6, 6))
-        for i, d in enumerate([0.02, 0.09, 0.09, 1e-6, 1e-3, 1e-3]):
+        self.Pm = np.zeros((n, 7, 7))
+        for i, d in enumerate([0.02, 0.09, 0.09, 1e-6, 1e-3, 1e-3, 1e-3 if self.p["nbr_couple"] else 0.0]):
             self.Pm[:, i, i] = d * (th_h ** 2 if i in (1, 2) else 1.0)
         self.dist = np.zeros(n)
         self.err_ms = np.full(n, 0.01)
+        self.sig_prev = np.sqrt(self.err_ms)
         self.rate_h = np.full(n, float(self.p["warm_rate"]))     # K/h, dốc làm ấm buổi sáng
         self.rate_c = np.full(n, float(self.p["cool_rate"]))     # K/h, dốc làm mát buổi sáng
         self.checked_day = None
@@ -247,13 +319,28 @@ class ZoneTwin:
         self.day_idle = False
         self.last_action = None
         self.heat_recent = 10 ** 6
-        self.stats = {"late_days": 0, "ok_days": 0, "idle_steps": 0, "rls_updates": 0}
+        self.stats = {"late_days": 0, "ok_days": 0, "idle_steps": 0, "rls_updates": 0,
+                      "departs": 0, "departs_seen": 0, "arrives": 0, "arrives_seen": 0, "released_zone_steps": 0}
+        self.dep = np.zeros(n)          # số lần rời đã gán cho từng vùng trong ngày
+        self.arr = np.zeros(n)          # số lần đến đã gán cho từng vùng trong ngày
+        self.prev_count = None
+        self.pending = 0.0              # thay đổi số người thấy ở bước trước, chờ dấu vết nhiệt ở bước này
+        self.day_peak = 0.0
+        self.ep_peak = 0.0
+        self.last_err = None
 
     # ------------------------------------------------------------------ twin
-    @staticmethod
-    def _h(act, y):
-        g, ts, coil, _ = act
-        return (g * (ts - y) + coil) / 1000.0
+    def _q(self, flag, count):
+        """Nhiệt nội bộ ước lượng mỗi vùng (kW) trong một bước: đèn/thiết bị + người (chia đều theo vùng)."""
+        if not self.p["gain_ff"]:
+            return 0.0
+        frac = 1.0 if flag else float(self.p["gain_standby"])
+        c = float(count) if np.isfinite(count) else 0.0
+        return self.q_full * frac + float(self.p["person_w"]) / 1000.0 * c / max(1, self.nz)
+
+    def _h(self, act, y):
+        g, ts, coil, flag, count = act
+        return (g * (ts - y) + coil) / 1000.0 + self._q(flag, count)
 
     def _learn(self, tout):
         """Một bước RLS. Số đọc trễ một bước: y_d - y_{d-1} do hành động d-2 gây ra."""
@@ -262,13 +349,16 @@ class ZoneTwin:
         y2, y1, y0 = self.ys[-3], self.ys[-2], self.ys[-1]
         a2, a3 = self.history[-2], self.history[-3]
         phi = np.stack([y1 - y2, self._h(a2, y0), self._h(a3, y1), np.full(self.nz, tout) - y1,
-                        np.full(self.nz, float(a2[3])), np.ones(self.nz)], axis=1)
+                        np.full(self.nz, float(a2[3])), np.ones(self.nz), self._nb(y1)], axis=1)
         y = y0 - y1
         err = y - np.einsum("ij,ij->i", self.theta, phi)
         ok = np.abs(err) < 3.0
+        self.last_err = err
         # bộ quan sát nhiễu nhanh (bù sai số mô hình trong vài bước, kiểu bộ điều khiển "offset-free")
-        self.dist = np.where(ok, 0.5 * self.dist + 0.5 * err, 0.5 * self.dist)
+        kd = float(self.p["dist_gain"])
+        self.dist = np.where(ok, (1.0 - kd) * self.dist + kd * err, (1.0 - kd) * self.dist)
         # độ bất định của bản sao: RMS sai số dự báo một bước (dùng làm đệm an toàn khi có người)
+        self.sig_prev = np.sqrt(self.err_ms)
         self.err_ms = 0.97 * self.err_ms + 0.03 * np.minimum(err, 3.0) ** 2
         if not np.any(ok):
             return
@@ -287,23 +377,103 @@ class ZoneTwin:
         t[:, 3] = np.clip(t[:, 3], 0.0, 0.02)
         t[:, 4] = np.clip(t[:, 4], -0.1, 0.3)
         t[:, 5] = np.clip(t[:, 5], -0.3, 0.3)
+        t[:, 6] = np.clip(t[:, 6], 0.0, 0.2)
         tr = np.trace(self.Pm, axis1=1, axis2=2)
         big = tr > 3.0 * (self.th_h0 ** 2 + 0.03)
         if np.any(big):
             self.Pm[big] *= 0.5
         self.stats["rls_updates"] += 1
 
-    def _base(self, y, y_prev, h_prev, tout, occ, dist=None, th=None):
-        """Nhiệt độ bước sau nếu bước này HVAC không cấp gì (phần 'tự do' của ARX)."""
+    def _base(self, y, y_prev, h_prev, tout, occ, dist=None, th=None, q=0.0):
+        """Nhiệt độ bước sau nếu bước này HVAC không cấp gì (phần 'tự do' của ARX; q = nhiệt nội bộ bước này, kW)."""
         th = self.theta if th is None else th
         b = (y + th[:, 0] * (y - y_prev) + th[:, 2] * h_prev + th[:, 3] * (tout - y)
-             + th[:, 4] * float(occ) + th[:, 5])
+             + th[:, 4] * float(occ) + th[:, 5] + th[:, 1] * q + th[:, 6] * self._nb(y))
         return b + (self.dist if dist is None else dist)
 
     def _apply(self, base, g, ts, coil, beta=None):
         """Nhiệt độ bước sau với lưu lượng g (W/K), gió cấp ts, nhiệt van coil (W) — giải dạng ẩn."""
         bh = (self.theta[:, 1] if beta is None else beta) / 1000.0
         return (base + bh * (g * ts + coil)) / (1.0 + bh * g)
+
+    def _free_run(self, x, y_prev, h_prev, tout, occ, steps):
+        """Chạy tự do bản sao (không HVAC) `steps` bước từ y_{d+1}=x; trả về (min, max) nhiệt độ từng vùng."""
+        kd = float(self.p["dist_gain"])
+        dist = self.dist.copy()
+        lo_t, hi_t = np.full(self.nz, np.inf), np.full(self.nz, -np.inf)
+        y, yp, hp = x.copy(), y_prev.copy(), h_prev.copy()
+        zero = np.zeros(self.nz)
+        for _ in range(max(1, steps)):
+            yn = self._base(y, yp, hp, tout, occ, dist=dist)
+            lo_t, hi_t = np.minimum(lo_t, yn), np.maximum(hi_t, yn)
+            yp, y, hp = y, yn, zero
+            dist = dist * (1.0 - kd)
+        return lo_t, hi_t
+
+    def _track_occupants(self, count, hour, now, tout=None):
+        """Cơ chế S. Số người đọc được trễ 2 bước như nhiệt độ; dấu vết nhiệt của một người đến/rời hiện ra trong
+        sai số dự báo một bước của bản sao ở bước kế tiếp. Trả về mặt nạ vùng đã trống (hoặc None)."""
+        p = self.p
+        if not np.isfinite(count):
+            return None
+        self.day_peak = max(self.day_peak, count)
+        self.ep_peak = max(self.ep_peak, count)
+        cap = max(1.0, math.ceil(max(self.day_peak, self.ep_peak) / max(1, self.nz) - 0.05))
+        thr = float(p["depart_thr"])
+        late = hour >= float(p["depart_from_h"])
+        # 1) gán sự kiện của bước trước bằng sai số dự báo vừa tính
+        if self.pending != 0.0 and self.last_err is not None:
+            z = self.last_err / np.maximum(self.theta[:, 1] * float(p["person_w"]) / 1000.0, 1e-9)
+            k = int(round(abs(self.pending)))
+            if self.pending < 0 and late:
+                room = self.dep < cap - 0.5
+                gate = (self.arr - self.dep > 0.5) if p["arrive_track"] else np.ones(self.nz, dtype=bool)
+                if float(p["depart_llr"]) > 0.0:
+                    # tỉ số hợp lý: dấu vết s = b·70 W so với độ nhiễu riêng σ của từng vùng (vùng nhiễu thì khó được gán)
+                    sgn = self.theta[:, 1] * float(p["person_w"]) / 1000.0
+                    var = np.maximum(self.err_ms, 1e-6)
+                    llr = sgn * (-self.last_err - 0.5 * sgn) / var
+                    llr = np.where(room & gate & (z > -float(p["depart_zmax"])), llr, -np.inf)
+                    order = np.argsort(-llr)
+                    pick = [i for j, i in enumerate(order[:k])
+                            if llr[i] > float(p["depart_llr"])
+                            and llr[i] - llr[order[k]] >= float(p["depart_llr_gap"])] if k < len(order) else []
+                    pick = np.array(pick, dtype=int)
+                else:
+                    # xếp hạng MỌI vùng còn chỗ theo độ nổi bật thống kê (sai số / độ nhiễu riêng), lấy k vùng đầu,
+                    # rồi mới lọc: dấu vết cỡ 0,5–1,6 người, vượt msig lần độ nhiễu, vùng đã ghi nhận người đến.
+                    # Vùng rõ nhất mà trượt bộ lọc thì bỏ qua sự kiện, không để một vùng nhiễu "lấp chỗ".
+                    sigz = self.last_err / np.maximum(self.sig_prev, 1e-6)
+                    cand = np.where(room & (z < -thr))[0]
+                    cand = cand[np.argsort(sigz[cand])][:k]
+                    # ngoài trời nóng hơn dải tiện nghi (đang làm mát, sai số dự báo nhỏ) -> bộ lọc có thể nới
+                    warm = tout is not None and tout > self.comfort[1]
+                    msig = float(p["depart_warm_msig"] if (warm and p["depart_warm_msig"] is not None) else p["depart_msig"])
+                    kmax = int(p["depart_warm_kmax"] if (warm and p["depart_warm_kmax"] is not None) else p["depart_kmax"])
+                    good = ((z[cand] > -float(p["depart_zmax"])) & (sigz[cand] < -msig)
+                            & gate[cand])
+                    pick = cand[good]
+                    if k > 1 and not np.all(good):
+                        pick = cand[:0]          # nhiều người rời: một vùng đứng đầu trượt bộ lọc -> sự kiện mơ hồ, bỏ qua
+                    if k > kmax:
+                        pick = cand[:0]          # nhiều người rời cùng lúc: dễ lẫn vùng nhiễu -> bỏ qua (an toàn)
+                self.dep[pick] += 1.0
+                self.stats["departs_seen"] += k
+                self.stats["departs"] += len(pick)
+            elif self.pending > 0 and not late and p["arrive_track"]:
+                cand = np.where((self.arr < cap - 0.5) & (z > thr))[0]
+                pick = cand[np.argsort(-z[cand])][:k]
+                self.arr[pick] += 1.0
+                self.stats["arrives_seen"] += k
+                self.stats["arrives"] += len(pick)
+        # 2) sự kiện mới (số người đổi) -> chờ dấu vết ở bước sau
+        self.pending = 0.0 if self.prev_count is None else count - self.prev_count
+        self.prev_count = count
+        if not late:
+            return None
+        if int(p["arrive_track"]) >= 2:
+            return (self.dep >= self.arr - 0.5) & ((self.arr > 0.5) | (self.dep > 0.5)) | (self.dep >= cap - 0.5)
+        return self.dep >= cap - 0.5
 
     # ------------------------------------------------------------------ main
     def get_action(self, obs):
@@ -329,6 +499,7 @@ class ZoneTwin:
         outs = np.array([self._kelvin(obs[c], "outside_air_temperature_sensor", 283.0) if c is not None else 283.0
                          for c in self.out_col]) if self.out_col else np.array([283.0])
         tout = float(np.mean(outs))
+        self.last_err = None
         self._learn(tout)
         hour, day = self._clock(obs)
         now = bool(obs[self.now_col] > 0.5) if self.now_col is not None else (
@@ -344,10 +515,15 @@ class ZoneTwin:
         self._maxflow = maxflow
         # ước lượng trạng thái: số đọc trễ một bước, nên áp hành động đang "bay" (d-1) lên số đọc -> y_{d+1}
         y_prev = self.ys[-2] if len(self.ys) >= 2 else reading
-        idle = (np.zeros(self.nz), np.full(self.nz, 290.0), np.zeros(self.nz), False)
+        idle = (np.zeros(self.nz), np.full(self.nz, 290.0), np.zeros(self.nz), False, 0.0)
         a1 = self.history[-1] if len(self.history) >= 1 else idle
         a2 = self.history[-2] if len(self.history) >= 2 else idle
-        x = self._apply(self._base(reading, y_prev, self._h(a2, reading), tout, a2[3]), a1[0], a1[1], a1[2])
+        if p["gain_ff"]:
+            # bước d-1 đang "bay": HVAC a1, nhiệt nội bộ của chính bước đó
+            x = self._apply(self._base(reading, y_prev, self._h(a2, reading), tout, a1[3], q=self._q(a1[3], a1[4])),
+                            a1[0], a1[1], a1[2])
+        else:
+            x = self._apply(self._base(reading, y_prev, self._h(a2, reading), tout, a2[3]), a1[0], a1[1], a1[2])
         x = np.clip(x, reading - 6.0, reading + 6.0)
         h_fly = self._h(a1, x)
 
@@ -367,6 +543,14 @@ class ZoneTwin:
             occupied = False
         if now and self.day_idle:
             self.stats["idle_steps"] += 1
+        empty_zone = self._track_occupants(count, hour, now, tout) if (p["depart_release"] and now) else None
+        self.last_empty = empty_zone
+        if not now:
+            self.dep[:] = 0.0
+            self.arr[:] = 0.0
+            self.day_peak = 0.0
+            self.prev_count = None
+            self.pending = 0.0
 
         lo_c, hi_c = self.comfort[0] + p["margin"], self.comfort[1] - p["margin"]
         lo = np.full(self.nz, self.comfort[0] - p["setback_cold"])
@@ -378,6 +562,12 @@ class ZoneTwin:
             pad = np.minimum(float(p["sigma_pad"]) * np.sqrt(self.err_ms) * 2.0, 0.8)   # sai số dự báo 2 bước
             lo[:], hi[:] = lo_c + pad, hi_c - pad
             weight = self.w_comfort
+            if empty_zone is not None and np.any(empty_zone):
+                # vùng đã đi hết người: như giờ trống (dải nới rộng, trọng số giữ dải thấp)
+                lo = np.where(empty_zone, self.comfort[0] - float(p["release_drop_K"]), lo)
+                hi = np.where(empty_zone, self.comfort[1] + float(p["release_rise_K"]), hi)
+                weight = np.where(empty_zone, self.w_comfort * float(p["setback_weight"]), self.w_comfort)
+                self.stats["released_zone_steps"] += int(empty_zone.sum())
             # tự chỉnh tốc độ dốc từng vùng: ngay khi mở cửa, vùng nào còn ngoài dải thì lần sau dốc thoải hơn
             el = (hour - self.day_start) % 24.0
             check_at = float(p["check_after_h"])
@@ -400,10 +590,22 @@ class ZoneTwin:
             hi = np.minimum(hi, ramp_hi)
             if np.any(x < lo) or np.any(x > hi):
                 weight = self.w_comfort
+        # cơ chế C (coast): cuối ngày, vùng nào bản sao dự báo tự giữ được trong dải tới hết giờ thì thả trước
+        if occupied and p["coast_enabled"] and day is not None:
+            left_h = self.day_end - hour
+            if 0.0 < left_h <= float(p["coast_h"]):
+                steps = int(round(left_h * 12.0)) - 1        # số bước còn có người mà hành động bây giờ ảnh hưởng tới
+                if steps >= 1:
+                    tmin, tmax = self._free_run(x, reading, h_fly, tout, now, steps)
+                    tol = float(p["coast_tol"])
+                    free_ok = (tmin >= self.comfort[0] - tol) & (tmax <= self.comfort[1] + tol)
+                    lo = np.where(free_ok, self.comfort[0] - p["setback_cold"], lo)
+                    hi = np.where(free_ok, self.comfort[1] + p["setback_warm"], hi)
+                    self.stats["coast_zone_steps"] = self.stats.get("coast_zone_steps", 0) + int(free_ok.sum())
         self.dbg = (x.copy(), lo.copy(), hi.copy(), occupied, wait)
 
         # ---------- nhiệt cần cho từng vùng (W, + sưởi / - làm mát) ----------
-        base = self._base(x, reading, h_fly, tout, now)          # y_{d+2} nếu bước này không cấp gì
+        base = self._base(x, reading, h_fly, tout, now, q=self._q(now, count))   # y_{d+2} nếu bước này không cấp gì
         free = base
         beta = self.theta[:, 1]
         need = np.where(free < lo, (lo - base) * 1000.0 / beta, np.where(free > hi, (hi - base) * 1000.0 / beta, 0.0))
@@ -418,7 +620,8 @@ class ZoneTwin:
         for a, g in enumerate(self.groups):
             if not g.size:
                 continue
-            plan = self._dispatch(g, x[g], base[g], lo[g], hi[g], need[g], float(outs[a]), water, maxflow[g], weight)
+            wz = weight[g] if np.ndim(weight) else weight
+            plan = self._dispatch(g, x[g], base[g], lo[g], hi[g], need[g], float(outs[a]), water, maxflow[g], wz)
             name = self.ahus[a]
             disc[a] = plan["run"]
             cont[self.sat_slot[a]] = self._encode(f"{name}_supply_air_temperature_setpoint", plan["setpoint"], 285.0, 305.0)
@@ -458,7 +661,8 @@ class ZoneTwin:
             disc[-1] = 1 if (dp > 0.0 or self.heat_recent < 36 or preheat_soon) else 0
 
         # ghi lại hành động (lưu lượng, gió cấp, nhiệt van ước lượng) cho RLS và ước lượng trạng thái
-        self.history.append((cond.copy(), supply.copy(), delivered.copy(), bool(now)))
+        self.history.append((cond.copy(), supply.copy(), delivered.copy(), bool(now),
+                             count if np.isfinite(count) else 0.0))
         if len(self.history) > 4:
             del self.history[0]
         self.k += 1
@@ -474,7 +678,7 @@ class ZoneTwin:
         """Chọn điểm vận hành rẻ nhất cho một AHU (gồm cả TẮT). Dự báo y_{d+2} bằng ARX dạng ẩn."""
         bh = self.theta[g, 1] / 1000.0
         miss_off = self._shortfall(np.maximum(lo - base, 0.0) + np.maximum(base - hi, 0.0))
-        off_cost = weight * float(miss_off.sum())
+        off_cost = float(np.sum(weight * miss_off))
         off = {"run": 0, "setpoint": 305.0, "pressure": 0.0, "recirc": self.RECIRC_MAX,
                "damper": np.full(g.size, self.DAMPER_MIN), "cond": np.zeros(g.size), "supply": np.full(g.size, tout_a),
                "coil": np.zeros(g.size)}
@@ -492,7 +696,10 @@ class ZoneTwin:
         heat, cool = nd > 0.0, nd < 0.0
         # lưu lượng cần: nhiệt tính tại nhiệt độ đích (dạng ẩn)
         g_air_heat = nd / np.maximum(ts - L, 0.5)
-        g_coil_heat = nd / max(hot - float(np.min(lo)), 0.5)
+        if np.ndim(weight):
+            g_coil_heat = nd / np.maximum(hot - L, 0.5)             # theo cận dưới của từng vùng (dải khác nhau)
+        else:
+            g_coil_heat = nd / max(hot - float(np.min(lo)), 0.5)
         # trần có ích: vượt lưu lượng này van nước không đủ nóng gió tới trần xả, gió lạnh thêm chỉ làm mất nhiệt
         wcap = self.WATER_PER_VALVE * math.sqrt(self.DP_MAX) * np.maximum(water - ts, 0.0)
         g_best = wcap / np.maximum(hot - ts, 0.5)
@@ -502,6 +709,17 @@ class ZoneTwin:
         g_need = np.where(heat, g_heat, np.where(cool, g_cool, 0.0))
         ratio = np.max(np.minimum(g_need / fdes, 1.0), axis=1)
         pres = np.clip(self.DESIGN_P * ratio ** 2, self.P_MIN, self.DESIGN_P)
+        valid = None
+        if self.p["press_grid"]:
+            # cơ chế P: thử cả các áp suất THẤP hơn mức vùng khó nhất cần. Áp thấp -> lưu lượng tối thiểu (10 %
+            # van gió) của mọi vùng khác nhỏ đi -> ít gió ngoài trời phải sưởi/làm mát và ít điện quạt; đổi lại vùng
+            # khó nhất có thể thiếu một chút. Bản sao tính hết, chọn theo cùng hàm chi phí.
+            K = len(self.PRESS_GRID) + 1
+            Pc = np.concatenate([pres[:, None], np.broadcast_to(self.PRESS_GRID, (len(pres), K - 1))], axis=1)
+            valid = (Pc <= pres[:, None] + 1e-6).ravel()
+            rr = np.repeat(np.arange(len(pres)), K)
+            S, R, mixed, ts, g_need = S[rr], R[rr], mixed[rr], ts[rr], g_need[rr]
+            pres = Pc.ravel()
         full = fdes * np.sqrt(pres / self.DESIGN_P)[:, None]
         gz = np.clip(g_need, self.DAMPER_MIN * full, full)
         # AHU giới hạn tổng lưu lượng: vượt thì mọi VAV bị chia đều tỉ lệ
@@ -519,7 +737,13 @@ class ZoneTwin:
         fan = flow * pres / self.FAN_EFF * (2.0 - R)
         chill = self.AIR * flow * np.maximum(mixed - ts[:, 0], 0.0) / self.COP
         pump = 0.002 * coilz.sum(axis=1)
-        cost = self.w_elec * (fan + chill + pump) + self.w_gas * coilz.sum(axis=1) + weight * miss.sum(axis=1)
+        if np.ndim(weight):
+            comfort_cost = (miss * np.asarray(weight)[None, :]).sum(axis=1)
+        else:
+            comfort_cost = weight * miss.sum(axis=1)
+        cost = self.w_elec * (fan + chill + pump) + self.w_gas * coilz.sum(axis=1) + comfort_cost
+        if valid is not None:
+            cost = np.where(valid, cost, np.inf)
         b = int(np.argmin(cost))
         if off_cost <= cost[b]:
             return off
