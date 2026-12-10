@@ -49,6 +49,7 @@ class HBDOwn(TunedPolicy):
         "recover_min_lead_scale": 0.0,
         "recover_cold_only": False,      # R4: chỉ bật khi nền đang ở chế độ "cold" (EMA nhiệt độ ngoài < −16 °C)   # R3: chỉ bật khi HBD đã tự học lead dài (≥ ngưỡng) = sưởi bị giới hạn công suất    # R2: chỉ đặt sàn khi còn xa hơn tầm làm ấm tối đa của HBD (LEAD_MAX)    # chỉ dùng tiên nghiệm khi nhiệt độ ngoài (EMA 24 h) < ngưỡng (°C)
         # --- cơ chế L: giờ bắt đầu sưởi buổi sáng theo mô hình RLS của v6, từng nhóm AHU ---
+        "recover_gate_c": None,          # R5: chỉ bật R khi EMA 24 h nhiệt độ ngoài < ngưỡng (°C); None = không gác
         "lead_rls_enabled": False,
         "lead_forget": 0.97,
         "lead_min_samples": 2,
@@ -56,7 +57,13 @@ class HBDOwn(TunedPolicy):
         "lead_buffer_h": 0.25,
         "lead_reach_tol_K": 0.15,
         "lead_max_track_h": 5.0,
-        "regime_override": {},           # thí nghiệm: ghi đè hằng số của cả hai bộ (mild/cold) của nền
+        "regime_override": {},
+        # --- tham khảo CPU-B Occupancy (Viet1004), viết lại cho phương trình HBD ---
+        "fine_grid": False,              # lưới nhiệt độ gió cấp 0,5 K (41 mức) và 6 mức hồi gió thay cho 10 × 4
+        "two_pass": False,               # tính lại nhiệt độ gió hồi bằng lưu lượng của chính ứng viên tốt nhất
+        "water_demand": False,           # nước nóng: mức thấp nhất còn cấp đủ nhiệt cho coil đói nhất (không vượt ACTIVE+…)
+        "water_dp_target_bar": 8.0,
+        "water_margin_K": 2.0,           # thí nghiệm: ghi đè hằng số của cả hai bộ (mild/cold) của nền
     }
 
     def __init__(self, building_meta_data, action_spec=None):
@@ -65,6 +72,11 @@ class HBDOwn(TunedPolicy):
         for regime in ("mild", "cold"):
             params[regime].update(self.own["regime_override"])
         RegimeHBD.__init__(self, building_meta_data, action_spec, params)
+        if self.own["fine_grid"]:
+            setpoints = np.arange(285.0, 305.01, 0.5)
+            recirc = np.array([0.70, 0.55, 0.40, 0.25, 0.10, 0.0])
+            p, s, r = np.meshgrid(self.PRESSURES, setpoints, recirc, indexing="ij")
+            self.grid_p, self.grid_s, self.grid_r = p.ravel(), s.ravel(), r.ravel()
         self._own_reset()
 
     def reset(self):
@@ -188,6 +200,35 @@ class HBDOwn(TunedPolicy):
             return low, high, True
         return low, high, engaged and not np.all(self._n >= int(self.own["lead_min_samples"]))
 
+    # ------------------------------------------------------- dispatch / water
+    def _dispatch(self, group, temp, low, high, load, mass, outside, water, max_flow, engaged):
+        plan = super()._dispatch(group, temp, low, high, load, mass, outside, water, max_flow, engaged)
+        if self.own["two_pass"] and plan["run"]:
+            saved = self.last_flow[group].copy()
+            self.last_flow[group] = np.maximum(plan["conductance"] / self.AIR_WK, 1e-3)
+            plan = super()._dispatch(group, temp, low, high, load, mass, outside, water, max_flow, engaged)
+            self.last_flow[group] = saved
+        if self.own["water_demand"]:
+            self._coil_need[group] = plan["coil"]
+            self._coil_supply[group] = plan["supply"]
+        return plan
+
+    def _decide(self, obs):
+        if self.own["water_demand"]:
+            self._coil_need = np.zeros(self.nz)
+            self._coil_supply = np.full(self.nz, 290.0)
+        action = super()._decide(obs)
+        if self.own["water_demand"] and self.water_slot and self.heat_clock == 0 and self.k > self.boost_until:
+            # nhiệt độ nước thấp nhất để coil đói nhất nhận đủ nhiệt ở áp bơm mục tiêu
+            dp = float(self.own["water_dp_target_bar"])
+            need = self._coil_supply + self._coil_need / (self.COIL_WK * np.sqrt(dp))
+            target = float(np.max(need[self._coil_need > 1.0])) + float(self.own["water_margin_K"]) \
+                if np.any(self._coil_need > 1.0) else self.HOT_WATER_IDLE
+            target = float(np.clip(target, self.HOT_WATER_IDLE, self.HOT_WATER_BOOST))
+            action["continuous_action"][self.water_slot[0]] = self._encode(
+                "supply_water_temperature_setpoint", target, 310.0, 350.0)
+        return action
+
     # ------------------------------------------------------------------ targets
     def _targets(self, obs, estimate, hour, day):
         low, high, now, engaged = super()._targets(obs, estimate, hour, day)
@@ -201,6 +242,11 @@ class HBDOwn(TunedPolicy):
             return low, high, now, engaged
         if self.own["recover_cold_only"] and getattr(self, "regime", "mild") != "cold":
             return low, high, now, engaged
+        gate = self.own["recover_gate_c"]
+        if gate is not None:
+            ema = getattr(self, "outside_ema", None)
+            if ema is None or ema >= 273.15 + float(gate):
+                return low, high, now, engaged
         if self.lead_scale < float(self.own["recover_min_lead_scale"]):
             return low, high, now, engaged
         long_setback = (self.k - self._last_occupied_k) > float(self.own["long_setback_h"]) * 12.0

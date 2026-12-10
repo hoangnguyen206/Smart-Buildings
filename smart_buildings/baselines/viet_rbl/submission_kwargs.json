@@ -1,0 +1,51 @@
+{
+  "name": "occ-e2e1-wk",
+  "policy": "tuned_gated:TunedGatedMPC",
+  "kwargs": {
+    "gate_model": "sb/results/occupancy/gate/gate_all.json",
+    "cool": [
+      [
+        0.987,
+        null
+      ]
+    ],
+    "heat": [
+      [
+        0.93,
+        1.0
+      ]
+    ],
+    "threshold": 2.0,
+    "gap": 0.5,
+    "return_air": "flow",
+    "parameters": {
+      "precondition_hours": 3.172457094784588,
+      "disturbance_rate": 0.6547273308098072,
+      "recovery_steps": 2.211212669124385,
+      "response_scale": 0.7888721388387911,
+      "standby_maximum": 308.3314859333151,
+      "comfort_cost": 20204.003531012037,
+      "comfort_margin": 0.05317935425955393,
+      "gas_cost_ratio": 0.37838377705003406,
+      "hot_water_target": 349.22135117648565
+    },
+    "cold": [
+      264.5734617971857,
+      6.055318942790612
+    ],
+    "base": [
+      275.37172255652507,
+      0.0
+    ],
+    "cold_below": -23.738515359660425,
+    "water_margin": 3.2918433856639675,
+    "water_headroom": 0.6122487737970393,
+    "cold_min_hours": 24.0
+  },
+  "public_lb": 0.00943,
+  "submitted": "2026-12-03",
+  "local_closed_loop_30x30": "-0.46% vs occ-e2e1 (score-like sum over 30 scenarios x 30 days, 0.006705 -> 0.006674); only 4 scenarios change (building 8 Fairbanks_8 -3.49%, Fairbanks_2 -1.88%, Fairbanks_1 +0.02%, Denver_8 0); held-out buildings 4-5 have no such nights",
+  "description": "The final controller occ-e2e1 (cpu_b MPC with the e2e1 settings tuned jointly by CMA-ES on 4 of the 6 training buildings, return air mixed by VAV airflow, holiday detector, departure tracker 2 / 0.5 with the calibrated release gate) with ONE rule change at closing: the cold night option (coast to 264.6 K, warm along a 6.1 h line) is used only when the building stays closed for more than 24 h (cold_min_hours 24, i.e. before weekends). On weeknights the cold option cost more than it saved (25 of 30 cold weeknights worse in the exact branch evaluation tools/stop_final.py); over weekends it pays.",
+  "note": "kwargs paths starting with sb/ are made absolute in the notebook (the payload is unpacked to /kaggle/working/sb). Settings: results/tune/e2e/e2e1/best.json via tools/tune_e2e.py policy_kwargs with cold_min_hours 24.",
+  "previous_best": "occ-e2e1 0.00953 (-1.0%); occ-gate-t2 0.00962"
+}

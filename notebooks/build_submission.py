@@ -72,6 +72,29 @@ HBD_VERSIONS = {
     "hbd_own": ("own_hbd", "HBDOwn"),
 }
 
+# exp33+: bộ chọn nền theo khí hậu của nhóm (baselines/climate_select.py) trên hai nền tham khảo.
+VIET_PY = ["blend", "objective_mpc", "planner_mpc", "night_chooser", "fine_grid", "holiday", "occupancy_detector",
+           "cold_occ", "occ_gate", "gated_occ", "tuned_gated"]
+VIET_DATA = ["policies/ext/cpu_b/policy.py", "policies/ext/cpu_b/round2/__init__.py",
+             "policies/ext/cpu_b/round2/runtime.py", "policies/ext/cpu_b/member_0.npz",
+             "policies/ext/cpu_b/member_1.npz", "results/tune/c1/t17_kwargs.json",
+             "results/occupancy/gate/gate_all.json", "submission_kwargs.json", "LICENSE", "NOTICE", "SOURCE_COMMIT"]
+
+LOAD_SELECT = '''\
+# Nạp policy exp33: team_pkg.climate_select.ClimateSelect (chọn HBD hoặc Viet theo nhiệt độ ngoài trời bước đầu)
+import sys
+if "." not in sys.path:
+    sys.path.insert(0, ".")
+for name in [m for m in sys.modules if m.startswith("team_pkg")]:
+    del sys.modules[name]
+if %(flags)r:
+    os.environ["CLIMATE_SELECT_PARAMS"] = %(flags)r   # ablation: {"force": "hbd"} / {"force": "viet"} / {"margin_K": ...}
+else:
+    os.environ.pop("CLIMATE_SELECT_PARAMS", None)
+from team_pkg.climate_select import ClimateSelect as PolicyImpl
+print("Phien ban %(version)s:", PolicyImpl.__name__)
+'''
+
 SETUP = '''\
 # Tìm thư mục dữ liệu cuộc thi (chứa kaggle_evaluation) và đưa lên sys.path.
 import os, sys, time
@@ -225,6 +248,10 @@ DESCRIPTION = {
     "hbd_own": "Nền tham khảo thứ hai (Heat-Balance Dispatch, notebook công khai nmindui + alifeofavibecoder) "
                "+ cơ chế của nhóm trong `own_hbd.py`: sàn còn-kịp-làm-ấm sau quãng trống dài, tốc độ làm ấm "
                "học online từ các buổi sáng (chuyển ý tưởng exp27 của nhóm sang nền mới).",
+    "climate_select": "exp33: bộ chọn nền theo khí hậu của nhóm. Bước đầu đọc nhiệt độ ngoài trời; dưới cận dưới "
+                      "comfort − 4 K (≈ 17 °C) dùng Heat-Balance Dispatch (notebook công khai nmindui + "
+                      "alifeofavibecoder, mạnh ở kịch bản cần sưởi), còn lại dùng *Read Between the Lines* "
+                      "(Viet1004, Apache-2.0, trên cpu_b của Daniel Wu; mạnh ở khí hậu nóng). Hai nền giữ nguyên.",
     "v6": "Cải tiến riêng của nhóm trên CtrlX v7: mỗi nhóm AHU học bằng RLS thời gian làm ấm buổi sáng "
           "(theo chênh nhiệt độ và nhiệt độ ngoài trời) để thay cổng khởi động muộn cố định 6 K của CtrlX.",
 }
@@ -272,6 +299,33 @@ Chạy: Add Input cuộc thi, Internet OFF, rồi Save Version → Save & Run Al
             cells.append(_cell("markdown", f"### `hbd/{name}.py`\n{desc}"))
             cells.append(_cell("code", f"%%writefile team_pkg/hbd/{name}.py\n" + src))
         cells.append(_cell("code", LOAD_HBD % {"version": version, "module": module, "cls": cls, "flags": flags}))
+        cells.append(_cell("code", SERVE.replace("TeamPolicy(building_meta_data", "PolicyImpl(building_meta_data")))
+    elif version == "climate_select":
+        import base64, io, zipfile
+        viet = BASELINES / "viet_rbl"
+        cells.append(_cell("code", 'os.makedirs("team_pkg/hbd", exist_ok=True)\n'))
+        for name, desc in HBD_MODULES[:3]:
+            src = (BASELINES / "hbd" / f"{name}.py").read_text(encoding="utf-8")
+            cells.append(_cell("markdown", f"### `hbd/{name}.py`\n{desc}"))
+            cells.append(_cell("code", f"%%writefile team_pkg/hbd/{name}.py\n" + src))
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for rel in VIET_DATA:
+                z.write(viet / rel, rel)
+        b64 = base64.b64encode(buf.getvalue()).decode()
+        cells.append(_cell("markdown", "### Nền Viet (Read Between the Lines, Apache-2.0)\n"
+                         "Repo github.com/Viet1004/neurips2026-smart-buildings-read-between-the-lines (commit trong "
+                         "SOURCE_COMMIT), dựng trên cpu_b của Daniel Wu (Apache-2.0, xem NOTICE). Ô dưới giải nén trọng "
+                         "số cpu_b, cổng tin cậy và tham số đã tune; các file .py của họ ghi nguyên văn ở các ô sau."))
+        cells.append(_cell("code", "import base64, io, zipfile\n"
+                           "os.makedirs('team_pkg/viet_rbl/policies', exist_ok=True)\n"
+                           f"zipfile.ZipFile(io.BytesIO(base64.b64decode('{b64}'))).extractall('team_pkg/viet_rbl')\n"))
+        for name in VIET_PY:
+            src = (viet / "policies" / f"{name}.py").read_text(encoding="utf-8")
+            cells.append(_cell("code", f"%%writefile team_pkg/viet_rbl/policies/{name}.py\n" + src))
+        cells.append(_cell("markdown", "### `climate_select.py` (nhóm tự viết)\nChọn nền theo nhiệt độ ngoài trời ở bước đầu."))
+        cells.append(_cell("code", "%%writefile team_pkg/climate_select.py\n" + module_source("climate_select")))
+        cells.append(_cell("code", LOAD_SELECT % {"version": version, "flags": flags}))
         cells.append(_cell("code", SERVE.replace("TeamPolicy(building_meta_data", "PolicyImpl(building_meta_data")))
     else:
         for name, desc in MODULES:
