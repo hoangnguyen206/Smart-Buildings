@@ -95,6 +95,21 @@ from team_pkg.climate_select import ClimateSelect as PolicyImpl
 print("Phien ban %(version)s:", PolicyImpl.__name__)
 '''
 
+LOAD_TWIN = '''\
+# Nạp policy exp36: team_pkg.own_twin.twin.ZoneTwin (nhóm tự viết toàn bộ, không dùng nền tham khảo)
+import sys
+if "." not in sys.path:
+    sys.path.insert(0, ".")
+for name in [m for m in sys.modules if m.startswith("team_pkg")]:
+    del sys.modules[name]
+if %(flags)r:
+    os.environ["ZONE_TWIN_PARAMS"] = %(flags)r   # ablation: ghi đè tham số, ví dụ {"holiday_detect": false}
+else:
+    os.environ.pop("ZONE_TWIN_PARAMS", None)
+from team_pkg.own_twin.twin import ZoneTwin as PolicyImpl
+print("Phien ban %(version)s:", PolicyImpl.__name__)
+'''
+
 SETUP = '''\
 # Tìm thư mục dữ liệu cuộc thi (chứa kaggle_evaluation) và đưa lên sys.path.
 import os, sys, time
@@ -255,6 +270,13 @@ DESCRIPTION = {
                       "exp35 bật thêm 2 cơ chế nhóm tự viết: D chọn lại nền mỗi nửa đêm theo nhiệt độ ngoài trời "
                       "trung bình 48 h (cho các khung thời tiết đổi mùa giữa episode), G chuyển hẳn sang HBD nếu Viet "
                       "làm lệch nhiệt quá 0,5 K trong giờ có người (Viet hỏng ở toà tự sinh 0610).",
+    "own_twin": "exp36: policy nhóm tự viết toàn bộ (ZoneTwin), không dùng code tham khảo. Mỗi vùng có một bản sao "
+                "số nhỏ: mô hình nhiệt ARX bậc 2 dạng ẩn (không khí + khối nhiệt tường), khởi tạo từ diện tích sàn "
+                "đọc trong zone_map và học online bằng RLS. Bản sao dùng để ước lượng nhiệt độ thật (cảm biến trễ một "
+                "bước) và chọn điểm vận hành rẻ nhất cho từng AHU (nhiệt độ gió cấp, tỉ lệ hồi gió, áp suất, van gió "
+                "và van sưởi lại từng vùng) theo đúng trọng số của hàm thưởng. Buổi sáng mỗi vùng đi theo một đường "
+                "dốc nhiệt kết thúc lúc mở cửa, tốc độ dốc tự chỉnh theo độ trễ đo được; ngày nghỉ phát hiện từ cảm "
+                "biến số người.",
     "v6": "Cải tiến riêng của nhóm trên CtrlX v7: mỗi nhóm AHU học bằng RLS thời gian làm ấm buổi sáng "
           "(theo chênh nhiệt độ và nhiệt độ ngoài trời) để thay cổng khởi động muộn cố định 6 K của CtrlX.",
 }
@@ -331,6 +353,16 @@ Chạy: Add Input cuộc thi, Internet OFF, rồi Save Version → Save & Run Al
                          "`comfort_guard` (G, Viet làm lệch nhiệt quá 0,5 K trong giờ có người thì chuyển hẳn sang HBD)."))
         cells.append(_cell("code", "%%writefile team_pkg/climate_select.py\n" + module_source("climate_select")))
         cells.append(_cell("code", LOAD_SELECT % {"version": version, "flags": flags}))
+        cells.append(_cell("code", SERVE.replace("TeamPolicy(building_meta_data", "PolicyImpl(building_meta_data")))
+    elif version == "own_twin":
+        cells.append(_cell("code", 'os.makedirs("team_pkg/own_twin", exist_ok=True)\n'
+                                   'open("team_pkg/own_twin/__init__.py", "w").close()\n'))
+        src = (BASELINES / "own_twin" / "twin.py").read_text(encoding="utf-8")
+        cells.append(_cell("markdown", "### `own_twin/twin.py` (nhóm tự viết toàn bộ)\n"
+                         "Bản sao số từng vùng (ARX bậc 2 dạng ẩn, học online bằng RLS) + đường dốc khởi động sáng "
+                         "từng vùng tự chỉnh + điều phối AHU/van theo chi phí của hàm thưởng + phát hiện ngày nghỉ."))
+        cells.append(_cell("code", "%%writefile team_pkg/own_twin/twin.py\n" + src))
+        cells.append(_cell("code", LOAD_TWIN % {"version": version, "flags": flags}))
         cells.append(_cell("code", SERVE.replace("TeamPolicy(building_meta_data", "PolicyImpl(building_meta_data")))
     else:
         for name, desc in MODULES:
