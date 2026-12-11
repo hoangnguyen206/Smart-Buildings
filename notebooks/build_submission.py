@@ -96,7 +96,7 @@ print("Phien ban %(version)s:", PolicyImpl.__name__)
 '''
 
 LOAD_TWIN = '''\
-# Nạp policy exp36–exp38: team_pkg.own_twin.twin.ZoneTwin (nhóm tự viết toàn bộ, không dùng nền tham khảo)
+# Nạp policy exp36–exp39: team_pkg.own_twin.twin.ZoneTwin (nhóm tự viết toàn bộ, không dùng nền tham khảo)
 import sys
 if "." not in sys.path:
     sys.path.insert(0, ".")
@@ -283,7 +283,9 @@ DESCRIPTION = {
                 "được gán khi vùng được chọn nổi bật gấp 2 lần mọi vùng còn lại, nhờ đó gán được cả khi nhiều người "
                 "rời cùng lúc; bộ lọc nới hơn khi ngoài trời nóng vì nhả nhầm lúc làm mát rẻ) và M2 (sau nghỉ dài ở "
                 "nơi rất lạnh, đường dốc làm ấm bắt đầu sớm hơn vì khối tường lạnh làm vùng ấm lên chậm hơn). Tắt "
-                "từng cơ chế bằng --flags, ví dụ {\"depart_release\": false} hoặc {\"warm_gap_G\": 0}.",
+                "từng cơ chế bằng --flags, ví dụ {\"depart_release\": false} hoặc {\"warm_gap_G\": 0}. exp39 (bản cuối) thêm F "
+                "(lưới điều khiển mịn: gió cấp từng 1 K, hồi gió từng 0,1) và bỏ điều kiện 'vùng phải ghi nhận người đến' "
+                "của S (bộ dò người đến buổi sáng sai nhiều, chặn mất lần rời thật; S2 đã đủ an toàn).",
     "v6": "Cải tiến riêng của nhóm trên CtrlX v7: mỗi nhóm AHU học bằng RLS thời gian làm ấm buổi sáng "
           "(theo chênh nhiệt độ và nhiệt độ ngoài trời) để thay cổng khởi động muộn cố định 6 K của CtrlX.",
 }

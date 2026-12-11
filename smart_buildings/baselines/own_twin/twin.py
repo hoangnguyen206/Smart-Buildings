@@ -87,17 +87,19 @@ class ZoneTwin:
         # người (số lần rời >= sức chứa) thì nhả dải như giờ trống: không ai bị tính tiện nghi ở đó nữa.
         "depart_release": True,
         "depart_thr": 0.5,         # ngưỡng |sai số| / (b·70 W) để nhận một lần rời
-        "arrive_track": 1,         # 0 tắt; 1 = chỉ gán người rời cho vùng đã ghi nhận có người đến; 2 = thêm nhả khi số rời = số đến
+        "arrive_track": 0,         # 0 tắt (exp39: bộ dò người đến buổi sáng sai ~1/3, chặn mất lần rời thật; S2 đã đủ an toàn);
+                                   # 1 = chỉ gán người rời cho vùng đã ghi nhận có người đến (exp37/38); 2 = thêm nhả khi số rời = số đến
         "depart_kmax": 99,         # chỉ gán khi số người rời cùng bước <= ngần này (exp37: 2; exp38: không giới hạn nhờ S2)
         "depart_warm_msig": 1.0,   # như depart_msig / depart_kmax nhưng dùng khi ngoài trời nóng hơn dải tiện nghi (exp38)
         "depart_warm_kmax": 99,    # (None = giống bộ lọc thường; nhả nhầm khi làm mát rẻ hơn nhiều so với khi sưởi)
-        "depart_zmax": 1.6,        # dấu vết lớn hơn ngần này lần một người thì không phải người (nhiễu khác)
+        "depart_zmax": 2.2,        # dấu vết lớn hơn ngần này lần một người thì không phải người (exp37/38: 1,6)
         "depart_amb": 2.0,         # S2: vùng yếu nhất được chọn phải rõ hơn ngần này lần vùng mạnh nhất không được chọn
         "depart_msig": 1.5,        # dấu vết phải vượt ngần này lần độ nhiễu dự báo riêng của vùng (exp37: 2,0)
         "depart_amb_check": True,  # cơ chế S2 (exp38): kiểm tra độ mơ hồ so với MỌI vùng còn lại (dùng depart_amb)
         # cơ chế N: ghép vùng kề nhau (đọc từ zone_map) vào bản sao: thêm số hạng g·(T trung bình vùng kề − y).
         # Khi một vùng bị nhả và nguội/ấm đi, vùng bên cạnh không còn "bất ngờ" (bản sao biết nó đang mất nhiệt sang).
         "nbr_couple": False,
+        "fine_grid": True,         # cơ chế F (exp39), xem _dispatch
         "press_grid": False,       # cơ chế P: lưới áp suất quạt (xem _dispatch)
         "depart_llr": 0.0,         # >0: gán theo log tỉ số hợp lý N(e;-s,σ)/N(e;0,σ), cần > ngưỡng này và cách ứng viên kế >= gap
         "depart_llr_gap": 1.0,
@@ -711,7 +713,11 @@ class ZoneTwin:
         if off_cost <= 0.0:
             return off
         ret = float(np.mean(x))
-        S, R = np.meshgrid(self.SETPOINTS, self.RECIRCS, indexing="ij")
+        # cơ chế F (exp39): lưới mịn hơn cho gió cấp (từng 1 K) và hồi gió (từng 0,1). Ở khí hậu ôn hoà, AHU vừa phải
+        # làm mát vùng trong vừa sưởi lại vùng biên: lưới thô {0; 0,35; 0,7} buộc chọn gió quá lạnh hoặc quá ấm.
+        sp = np.arange(285.0, 305.5, 1.0) if self.p["fine_grid"] else self.SETPOINTS
+        rc = np.linspace(0.0, self.RECIRC_MAX, 8) if self.p["fine_grid"] else self.RECIRCS
+        S, R = np.meshgrid(sp, rc, indexing="ij")
         S, R = S.ravel(), R.ravel()
         mixed = R * ret + (1.0 - R) * tout_a
         ts = np.minimum(S, mixed)[:, None]                          # (C,1)
