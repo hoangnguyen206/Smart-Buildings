@@ -96,10 +96,24 @@ class ZoneTwin:
         "depart_amb": 2.0,         # S2: vùng yếu nhất được chọn phải rõ hơn ngần này lần vùng mạnh nhất không được chọn
         "depart_msig": 1.5,        # dấu vết phải vượt ngần này lần độ nhiễu dự báo riêng của vùng (exp37: 2,0)
         "depart_amb_check": True,  # cơ chế S2 (exp38): kiểm tra độ mơ hồ so với MỌI vùng còn lại (dùng depart_amb)
+        # cơ chế S4 (exp40): sai số dự báo của bản sao có tự tương quan bậc 1 (ρ ~0,6–0,8 ở fairbanks): phần nhiễu chậm
+        # che mất xung một bước của người rời. Khi cách gán thường bỏ qua một sự kiện, thử lại một lần trên sai số đã
+        # "làm trắng" e_t − φ·e_{t−1} (φ từng vùng ước lượng online bằng bình phương tối thiểu có quên), cùng bộ lọc.
+        "depart_whiten": True,
+        "whiten_lam": 0.9995,
+        # bộ lọc riêng cho lượt làm trắng: dấu vết một người sau làm trắng rất gọn (|z| 0,9–1,25 ở 90 % lần gán đúng),
+        # nên cửa sổ hẹp hơn và đòi nổi bật hơn (vết chạy thật fairbanks_1 + toà 0610: 418 đúng / 0 sai)
+        "whiten_thr": 0.7, "whiten_zmax": 1.5, "whiten_msig": 1.5, "whiten_amb": 2.5,
+        # khi ngoài trời nóng hơn dải tiện nghi (đang làm mát) nhả nhầm rẻ hơn nhiều: nới bộ lọc lượt làm trắng
+        # (8 kịch bản nóng: thêm −0,11 %, 7/7 tốt hơn hoặc bằng). None = như khi lạnh.
+        "whiten_warm_msig": 1.0,
+        "whiten_warm_amb": 2.0,
         # cơ chế N: ghép vùng kề nhau (đọc từ zone_map) vào bản sao: thêm số hạng g·(T trung bình vùng kề − y).
         # Khi một vùng bị nhả và nguội/ấm đi, vùng bên cạnh không còn "bất ngờ" (bản sao biết nó đang mất nhiệt sang).
         "nbr_couple": False,
         "fine_grid": True,         # cơ chế F (exp39), xem _dispatch
+        "grid_sp_step": 1.0,       # K, bước lưới nhiệt độ gió cấp khi fine_grid
+        "grid_rc_n": 8,            # số mức hồi gió (0 .. 0,7) khi fine_grid
         "press_grid": False,       # cơ chế P: lưới áp suất quạt (xem _dispatch)
         "depart_llr": 0.0,         # >0: gán theo log tỉ số hợp lý N(e;-s,σ)/N(e;0,σ), cần > ngưỡng này và cách ứng viên kế >= gap
         "depart_llr_gap": 1.0,
@@ -336,6 +350,12 @@ class ZoneTwin:
         self.day_peak = 0.0
         self.ep_peak = 0.0
         self.last_err = None
+        self.w_sxy = np.zeros(n)        # cơ chế S4: ước lượng φ từng vùng
+        self.w_sxx = np.full(n, 1e-9)
+        self.w_prev = None
+        self.w_ms = np.full(n, 0.01)
+        self.w_sig_prev = np.sqrt(self.w_ms)
+        self.last_werr = None
 
     # ------------------------------------------------------------------ twin
     def _q(self, flag, count):
@@ -368,6 +388,19 @@ class ZoneTwin:
         # độ bất định của bản sao: RMS sai số dự báo một bước (dùng làm đệm an toàn khi có người)
         self.sig_prev = np.sqrt(self.err_ms)
         self.err_ms = 0.97 * self.err_ms + 0.03 * np.minimum(err, 3.0) ** 2
+        if self.p["depart_whiten"]:
+            # cơ chế S4: sai số làm trắng và độ nhiễu riêng của nó
+            if self.w_prev is not None:
+                lw = float(self.p["whiten_lam"])
+                ew = err - np.clip(self.w_sxy / self.w_sxx, 0.0, 0.99) * self.w_prev
+                self.w_sxy = lw * self.w_sxy + self.w_prev * err
+                self.w_sxx = lw * self.w_sxx + self.w_prev ** 2
+            else:
+                ew = err
+            self.w_sig_prev = np.sqrt(self.w_ms)
+            self.w_ms = 0.97 * self.w_ms + 0.03 * np.minimum(ew, 3.0) ** 2
+            self.last_werr = ew
+            self.w_prev = err
         if not np.any(ok):
             return
         lam = float(self.p["lam"])
@@ -451,28 +484,43 @@ class ZoneTwin:
                     # xếp hạng MỌI vùng còn chỗ theo độ nổi bật thống kê (sai số / độ nhiễu riêng), lấy k vùng đầu,
                     # rồi mới lọc: dấu vết cỡ 0,5–1,6 người, vượt msig lần độ nhiễu, vùng đã ghi nhận người đến.
                     # Vùng rõ nhất mà trượt bộ lọc thì bỏ qua sự kiện, không để một vùng nhiễu "lấp chỗ".
-                    sigz = self.last_err / np.maximum(self.sig_prev, 1e-6)
-                    cand = np.where(room & (z < -thr))[0]
-                    cand = cand[np.argsort(sigz[cand])][:k]
-                    # ngoài trời nóng hơn dải tiện nghi (đang làm mát, sai số dự báo nhỏ) -> bộ lọc có thể nới
-                    warm = tout is not None and tout > self.comfort[1]
-                    msig = float(p["depart_warm_msig"] if (warm and p["depart_warm_msig"] is not None) else p["depart_msig"])
-                    kmax = int(p["depart_warm_kmax"] if (warm and p["depart_warm_kmax"] is not None) else p["depart_kmax"])
-                    good = ((z[cand] > -float(p["depart_zmax"])) & (sigz[cand] < -msig)
-                            & gate[cand])
-                    pick = cand[good]
-                    if k > 1 and not np.all(good):
-                        pick = cand[:0]          # nhiều người rời: một vùng đứng đầu trượt bộ lọc -> sự kiện mơ hồ, bỏ qua
-                    if k > kmax:
-                        pick = cand[:0]          # nhiều người rời cùng lúc: dễ lẫn vùng nhiễu -> bỏ qua (an toàn)
-                    if p["depart_amb_check"] and len(pick):
-                        # cơ chế S2: vùng yếu nhất được chọn phải nổi bật hơn hẳn (amb lần) vùng mạnh nhất KHÔNG được chọn
-                        # (xét mọi vùng). Sự kiện mơ hồ thì bỏ qua -> cho phép gán cả khi nhiều người rời cùng bước.
-                        rest = np.ones(self.nz, dtype=bool)
-                        rest[cand[:k]] = False
-                        worst = float(np.min(sigz[rest])) if np.any(rest) else 0.0
-                        if not sigz[pick[-1]] < float(p["depart_amb"]) * min(worst, 0.0):
-                            pick = cand[:0]
+                    def choose(err, sig, white=False):
+                        z = err / np.maximum(self.theta[:, 1] * float(p["person_w"]) / 1000.0, 1e-9)
+                        sigz = err / np.maximum(sig, 1e-6)
+                        cand = np.where(room & (z < -(float(p["whiten_thr"]) if white else thr)))[0]
+                        cand = cand[np.argsort(sigz[cand])][:k]
+                        # ngoài trời nóng hơn dải tiện nghi (đang làm mát, sai số dự báo nhỏ) -> bộ lọc có thể nới
+                        warm = tout is not None and tout > self.comfort[1]
+                        msig = float(p["depart_warm_msig"] if (warm and p["depart_warm_msig"] is not None) else p["depart_msig"])
+                        kmax = int(p["depart_warm_kmax"] if (warm and p["depart_warm_kmax"] is not None) else p["depart_kmax"])
+                        if white:
+                            msig = float(p["whiten_warm_msig"] if (warm and p["whiten_warm_msig"] is not None)
+                                         else p["whiten_msig"])
+                        zmax = float(p["whiten_zmax"] if white else p["depart_zmax"])
+                        good = ((z[cand] > -zmax) & (sigz[cand] < -msig)
+                                & gate[cand])
+                        pick = cand[good]
+                        if k > 1 and not np.all(good):
+                            pick = cand[:0]          # nhiều người rời: một vùng đứng đầu trượt bộ lọc -> sự kiện mơ hồ, bỏ qua
+                        if k > kmax:
+                            pick = cand[:0]          # nhiều người rời cùng lúc: dễ lẫn vùng nhiễu -> bỏ qua (an toàn)
+                        if p["depart_amb_check"] and len(pick):
+                            # cơ chế S2: vùng yếu nhất được chọn phải nổi bật hơn hẳn (amb lần) vùng mạnh nhất KHÔNG được chọn
+                            # (xét mọi vùng). Sự kiện mơ hồ thì bỏ qua -> cho phép gán cả khi nhiều người rời cùng bước.
+                            rest = np.ones(self.nz, dtype=bool)
+                            rest[cand[:k]] = False
+                            worst = float(np.min(sigz[rest])) if np.any(rest) else 0.0
+                            amb = float(p["depart_amb"])
+                            if white:
+                                amb = float(p["whiten_warm_amb"] if (warm and p["whiten_warm_amb"] is not None)
+                                            else p["whiten_amb"])
+                            if not sigz[pick[-1]] < amb * min(worst, 0.0):
+                                pick = cand[:0]
+                        return pick
+                    pick = choose(self.last_err, self.sig_prev)
+                    if not len(pick) and p["depart_whiten"] and self.last_werr is not None:
+                        pick = choose(self.last_werr, self.w_sig_prev, white=True)
+                        self.stats["departs_w"] = self.stats.get("departs_w", 0) + len(pick)
                 self.dep[pick] += 1.0
                 self.stats["departs_seen"] += k
                 self.stats["departs"] += len(pick)
@@ -715,8 +763,8 @@ class ZoneTwin:
         ret = float(np.mean(x))
         # cơ chế F (exp39): lưới mịn hơn cho gió cấp (từng 1 K) và hồi gió (từng 0,1). Ở khí hậu ôn hoà, AHU vừa phải
         # làm mát vùng trong vừa sưởi lại vùng biên: lưới thô {0; 0,35; 0,7} buộc chọn gió quá lạnh hoặc quá ấm.
-        sp = np.arange(285.0, 305.5, 1.0) if self.p["fine_grid"] else self.SETPOINTS
-        rc = np.linspace(0.0, self.RECIRC_MAX, 8) if self.p["fine_grid"] else self.RECIRCS
+        sp = np.arange(285.0, 305.0 + 1e-6, float(self.p["grid_sp_step"])) if self.p["fine_grid"] else self.SETPOINTS
+        rc = np.linspace(0.0, self.RECIRC_MAX, int(self.p["grid_rc_n"])) if self.p["fine_grid"] else self.RECIRCS
         S, R = np.meshgrid(sp, rc, indexing="ij")
         S, R = S.ravel(), R.ravel()
         mixed = R * ret + (1.0 - R) * tout_a
