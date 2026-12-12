@@ -1,0 +1,25 @@
+name: building_0616
+seed: 616
+floor_plan:
+  width: 413
+  height: 476
+  num_floors: 3
+  min_room_size: 46
+  max_room_size: 61
+  building_shape: h_shape
+  shape_ratio: 0.30140561700552726
+  composite_coverage: 0.7539990439183948
+  composite_style: architectural
+ahu:
+  num_ahus: 4
+simulation:
+  start_timestamp: 2023-07-10 06:00
+  num_days_in_episode: 30
+  occupants_per_zone: 1
+materials:
+  exterior_cv_conductivity: 0.2017
+  exterior_cv_density: 1159.5773
+  interior_mass_cv_density: 13.3131
+  interior_wall_cv_conductivity: 0.5114
+  interior_wall_cv_density: 525.5197
+  exterior_cv_heat_capacity: 979.4513

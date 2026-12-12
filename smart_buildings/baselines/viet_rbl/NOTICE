@@ -1,0 +1,8 @@
+Read between the Lines (NeurIPS 2026 Smart Buildings Challenge) - code release
+Copyright 2026 Quoc Viet Nguyen
+
+This product includes the public one-step MPC notebook "cpu_b" by Daniel Wu
+(Kaggle notebook danielwuu/cpu-b-conditional-hotwater-20261022), released under the Apache License 2.0.
+Its code and model weights are in policies/ext/cpu_b/.
+
+The NeurIPS 2026 Smart Buildings starter kit (simulator, training scenarios) is not included; see README.md.

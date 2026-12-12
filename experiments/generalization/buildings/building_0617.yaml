@@ -1,0 +1,25 @@
+name: building_0617
+seed: 1617
+floor_plan:
+  width: 435
+  height: 271
+  num_floors: 4
+  min_room_size: 28
+  max_room_size: 41
+  building_shape: u_shape
+  shape_ratio: 0.30950144858296275
+  composite_coverage: 0.7819075984740035
+  composite_style: architectural
+ahu:
+  num_ahus: 4
+simulation:
+  start_timestamp: 2023-07-10 06:00
+  num_days_in_episode: 30
+  occupants_per_zone: 2
+materials:
+  exterior_cv_conductivity: 0.4665
+  exterior_cv_density: 541.8804
+  interior_mass_cv_density: 18.5524
+  interior_wall_cv_conductivity: 0.4767
+  interior_wall_cv_density: 167.263
+  exterior_cv_heat_capacity: 872.504
